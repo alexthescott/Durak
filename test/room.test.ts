@@ -59,10 +59,28 @@ let wire: Wire
 let clock: number
 let saved: SavedRoom | null
 const now = () => clock
+
+// Encryption runs on other threads, so a room can be busy with nothing on the wire. Count it too,
+// or a loaded machine makes `settle` return early.
+let encrypting = 0
+for (const name of ['encrypt', 'decrypt', 'digest', 'importKey', 'deriveKey'] as const) {
+  const real = (crypto.subtle[name] as (...args: unknown[]) => Promise<unknown>).bind(crypto.subtle)
+  Object.assign(crypto.subtle, {
+    [name]: async (...args: unknown[]) => {
+      encrypting++
+      try {
+        if (process.env.SLOW_CRYPTO) await new Promise((r) => setTimeout(r, Math.random() * 25))
+        return await real(...args)
+      } finally {
+        encrypting--
+      }
+    },
+  })
+}
 const settle = async () => {
   for (let quiet = 0; quiet < 3; ) {
     await new Promise((r) => setTimeout(r, 4))
-    quiet = wire.inFlight === 0 ? quiet + 1 : 0
+    quiet = wire.inFlight + encrypting === 0 ? quiet + 1 : 0
   }
 }
 

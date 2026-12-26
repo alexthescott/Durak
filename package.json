@@ -9,7 +9,9 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:e2e": "node e2e/run.mjs"
+    "test:e2e": "node e2e/run.mjs",
+    "bench": "node bench/run.mjs",
+    "bench:check": "node bench/check.mjs"
   },
   "dependencies": {
     "@fontsource-variable/podkova": "^6.0.0",

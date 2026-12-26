@@ -30,6 +30,8 @@ export interface Setting {
   /** Strength of the reflected surroundings. */
   reflections: number
   back: BackColors
+  /** Whether anything here is bright enough to bloom. */
+  glow: boolean
   /** Placed beside the deck and beside the discard pile, where nothing is ever dealt. */
   props: () => Object3D[]
   /** Interface colours: main accent, and the dark tint behind text. */
@@ -94,6 +96,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     haze: 0.012,
     reflections: 0.22,
     back: CLASSIC_BACK,
+    glow: false,
     props: () => [],
     accent: '#d8d6ff',
     shade: '#06180d',
@@ -116,6 +119,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     haze: 0.018,
     reflections: 0.34,
     back: { ground: '#7a1420', pattern: '#931e2b', line: '#f0b95c', medal: '#7a1420', cap: '#f6d08c', side: '#e0a040' },
+    glow: true,
     props: () => [placed(props.beer(), -5.6, 1.2, 0.95, 2.5), placed(props.peanuts(), 5.75, 1.6, 1), placed(props.beer(), 5.95, 0, 0.85, 0.4)],
     accent: '#ffc873',
     shade: '#1c0d0a',
@@ -141,6 +145,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     haze: 0.012,
     reflections: 0.3,
     back: { ground: '#1f77b8', pattern: '#2f8acb', line: '#fdf6dc', medal: '#1f77b8', cap: '#ffe58a', side: '#f7c93e' },
+    glow: false,
     props: () => [
       placed(props.watermelon(), 5.75, 1.75, 0.72, -0.4),
       placed(props.lemonade(), -5.6, 1.3, 1),
@@ -167,6 +172,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     haze: 0.014,
     reflections: 0.26,
     back: { ground: '#f4f2ec', pattern: '#dfe6f5', line: '#2448a8', medal: '#f4f2ec', cap: '#2448a8', side: '#6d8ad6' },
+    glow: false,
     props: () => [placed(props.tea(), -5.55, 1.3, 0.88, 2.6), placed(props.sushki(), 5.75, 1.6, 0.95), placed(props.tea(), 6.1, -0.05, 0.8, 0.5)],
     accent: '#cfe0ff',
     shade: '#24150b',
@@ -189,6 +195,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     haze: 0.016,
     reflections: 0.4,
     back: { ground: '#15131a', pattern: '#221e2b', line: '#dba545', medal: '#15131a', cap: '#e7bd66', side: '#b07f2c' },
+    glow: true,
     props: () => [placed(props.candelabra(), -5.65, 1.25, 1.05, 0.5), placed(props.wine(), 6, 0.35, 1), placed(props.coins(), 5.6, 1.85, 0.9, 1)],
     accent: '#f0cd85',
     shade: '#1c080c',

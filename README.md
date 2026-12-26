@@ -49,11 +49,14 @@ GitHub Pages only serves files, so there is no game server. The host's browser i
 
 Browsers find each other through three free public MQTT brokers (EMQX, HiveMQ and Mosquitto). Every message goes through all of them, so one going down does not interrupt a game. The brokers only see encrypted data. The room code is the key to the room, and each player's hand is encrypted again so that only that player can read it. The host's browser does hold every hand, so a host who opens the developer tools could cheat. Play with people you like.
 
+The table is drawn with Three.js: physically based materials, one soft-shadowed lamp, and a touch of bloom on desktop. Shading pixels is almost all of the cost, so it draws nothing while nothing visibly changes, and only the area around a card while one is moving. `npm run bench:check` confirms that gives the same picture as redrawing everything.
+
 | Path | What is there |
 | --- | --- |
 | `src/engine` | Rules, per-player views and the computer player. No network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
 | `src/ui` | The Three.js table and the interface. `settings.ts` defines the themes. |
+| `bench` | Times the renderer, and checks its shortcuts don't change the picture. |
 | `test`, `e2e` | Unit tests, and a full game between three real browsers. |
 
 ## Development
@@ -63,6 +66,8 @@ npm install
 npm run dev         # local server
 npm test            # rules and networking
 npm run test:e2e    # needs Chromium: npx playwright install chromium
+npm run bench       # times the renderer on a fixed position
+npm run bench:check # partial redraws match full ones, pixel for pixel
 npm run build       # static site in dist/
 ```
 

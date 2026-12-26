@@ -1,0 +1,34 @@
+/**
+ * Checks that redrawing only the changed part of the picture gives the same picture as redrawing
+ * all of it: node bench/check.mjs [theme,theme...]
+ */
+import { existsSync } from 'node:fs'
+import { createServer } from 'vite'
+import { chromium } from 'playwright'
+
+const themes = (process.argv[2] ?? 'classic,bar,picnic,dining,mansion').split(',')
+const server = await createServer({ logLevel: 'error', server: { port: 0, hmr: false } })
+await server.listen()
+const system = '/opt/pw-browsers/chromium'
+const browser = await chromium.launch({
+  ...(existsSync(system) && { executablePath: system }),
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+})
+let failed = false
+// Phones take a different path: no bloom, drawn straight to the canvas.
+const runs = [...themes.map((theme) => [theme, false]), [themes[0], true]]
+await Promise.all(runs.map(async ([theme, phone]) => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 540 }, isMobile: phone, hasTouch: phone })
+  page.on('pageerror', (e) => console.error(theme, e.message))
+  await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)
+  await page.waitForSelector('body[ready]')
+  const worst = await page.evaluate((theme) => window.bench.compareParts(theme), theme)
+  const ok = worst.every((w) => w.visible === 0)
+  failed ||= !ok
+  const largest = Math.max(...worst.map((w) => w.max))
+  console.log(`${theme}${phone ? ' on a phone' : ''}`.padEnd(20), ok ? 'same picture' : 'DIFFERENT', `(largest difference ${largest}/255)`)
+  for (const w of worst) if (w.visible) console.log(`  ${w.at} ms in: ${w.visible} pixels, within ${w.box}`)
+  await page.close()
+}))
+await browser.close()
+process.exit(failed ? 1 : 0)

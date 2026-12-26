@@ -14,6 +14,7 @@ import {
   TorusGeometry,
   Vector3,
 } from 'three'
+import type { Material, Object3D } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { COLORS } from './art'
 
@@ -34,19 +35,25 @@ function roundedRect(w: number, h: number, r: number): Shape {
   return s
 }
 
-/** Faces +z with its top towards +y. Material groups: front, back, edge. */
-export function cardGeometry(): BufferGeometry {
-  const shape = roundedRect(CARD_W, CARD_H, 0.066)
-  const cap = () => {
-    const g = new ShapeGeometry(shape, 6).toNonIndexed()
-    const uv = g.getAttribute('uv')
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / CARD_W + 0.5, uv.getY(i) / CARD_H + 0.5)
-    return g
-  }
-  const front = cap().translate(0, 0, CARD_T / 2)
-  const back = cap().rotateY(Math.PI).translate(0, 0, -CARD_T / 2)
+const cardShape = roundedRect(CARD_W, CARD_H, 0.066)
 
-  const solid = new ExtrudeGeometry(shape, { depth: CARD_T, bevelEnabled: false, curveSegments: 6 })
+/** One printed side, facing +z with its top towards +y. */
+function cardFace(): BufferGeometry {
+  const g = new ShapeGeometry(cardShape, 6).toNonIndexed()
+  const uv = g.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / CARD_W + 0.5, uv.getY(i) / CARD_H + 0.5)
+  return g
+}
+
+export const cardFrontGeometry = (): BufferGeometry => cardFace().translate(0, 0, CARD_T / 2)
+
+/**
+ * Everything but the front, which is the same for every card, so all 52 are drawn in one go. The
+ * sides take their colour from a corner of the back's texture that the rounded card never shows.
+ */
+export function cardBodyGeometry(): BufferGeometry {
+  const back = cardFace().rotateY(Math.PI).translate(0, 0, -CARD_T / 2)
+  const solid = new ExtrudeGeometry(cardShape, { depth: CARD_T, bevelEnabled: false, curveSegments: 6 })
   solid.translate(0, 0, -CARD_T / 2)
   const { start, count } = solid.groups[1]!
   const edge = new BufferGeometry()
@@ -55,7 +62,47 @@ export function cardGeometry(): BufferGeometry {
     const part = (a.array as Float32Array).slice(start * a.itemSize, (start + count) * a.itemSize)
     edge.setAttribute(name, new BufferAttribute(part, a.itemSize))
   }
-  return mergeGeometries([front, back, edge], true)
+  const uv = edge.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.004, 0.003)
+  return mergeGeometries([back, edge])
+}
+
+/**
+ * Joins still objects that share a material into single meshes. Looks identical, and takes one
+ * draw call per material instead of one per peanut.
+ */
+export function mergeStill(objects: Object3D[]): Mesh[] {
+  const batches = new Map<string, { parts: BufferGeometry[]; like: Mesh }>()
+  for (const object of objects) {
+    object.updateMatrixWorld(true)
+    object.traverse((o) => {
+      if (!(o instanceof Mesh)) return
+      const material = o.material as Material
+      const part = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()) as BufferGeometry
+      if (!part.getAttribute('uv')) {
+        part.setAttribute('uv', new BufferAttribute(new Float32Array(part.getAttribute('position').count * 2), 2))
+      }
+      part.applyMatrix4(o.matrixWorld)
+      // See-through parts are blended in order of distance, so each must stay its own object.
+      const key = material.transparent ? o.uuid : material.uuid
+      const batch = batches.get(key) ?? { parts: [] as BufferGeometry[], like: o }
+      batch.parts.push(part)
+      batches.set(key, batch)
+      o.geometry.dispose()
+    })
+  }
+  return [...batches.values()].map(({ parts, like }) => {
+    const mesh = new Mesh(mergeGeometries(parts), like.material)
+    mesh.castShadow = like.castShadow
+    mesh.receiveShadow = like.receiveShadow
+    if ((like.material as Material).transparent) {
+      // Sorting looks at an object's origin, so put it back in the middle of the object.
+      const centre = like.getWorldPosition(new Vector3())
+      mesh.geometry.translate(-centre.x, -centre.y, -centre.z)
+      mesh.position.copy(centre)
+    }
+    return mesh
+  })
 }
 
 /** A flat rounded frame that sits under a card to mark it as a target. */

@@ -264,5 +264,8 @@ export function backTexture(colors: BackColors): CanvasTexture {
       foolsCap(ctx, colors.cap, colors.side, colors.line),
     )
   }
+  // Outside the rounded corner, so never seen on the back itself: the colour of the card's sides.
+  ctx.fillStyle = '#d9d4c7'
+  ctx.fillRect(0, H - 4, 4, 4)
   return texture(ctx)
 }

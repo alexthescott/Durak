@@ -1,0 +1,192 @@
+/**
+ * A fixed mid-game position with no network or interface, for timing the renderer alone.
+ * Exposes `window.bench`; see run.mjs.
+ */
+import '@fontsource-variable/podkova'
+import type { WebGLRenderer } from 'three'
+import type { GameView } from '../src/engine/view'
+import { optionsFor } from '../src/engine/view'
+import type { ThemeId } from '../src/themes'
+import { TableScene } from '../src/ui/table'
+
+// Textures use Math.random. Seeding it makes screenshots of two builds comparable.
+let seed = 1
+Math.random = () => {
+  seed = (seed * 16807) % 2147483647
+  return seed / 2147483647
+}
+
+const view: GameView = {
+  trumpCard: 'Hearts12', deck: 20, discard: 6, bout: 5, attacker: 'me', defender: 'b', finished: [],
+  players: [['me', 7], ['b', 6], ['c', 4], ['d', 3]].map(([id, cards]) => ({ id: id as string, cards: cards as number, done: false })),
+  table: [
+    { attack: 'Clubs5', by: 'me', defence: 'Clubs9' },
+    { attack: 'Spades9', by: 'c', defence: 'Spades13' },
+    { attack: 'Diamonds5', by: 'me' },
+    { attack: 'Diamonds13', by: 'd' },
+  ],
+  hand: ['Clubs2', 'Spades4', 'Diamonds9', 'Spades11', 'Clubs13', 'Hearts3', 'Hearts10'],
+}
+
+type Internals = {
+  renderer: WebGLRenderer
+  draw(): void
+  frame: number
+  shadowsStale: boolean
+}
+
+const bench = {
+  scene: null as TableScene | null,
+  get inner(): Internals {
+    return this.scene as unknown as Internals
+  },
+  start(theme: ThemeId): void {
+    this.scene = new TableScene(document.querySelector('canvas')!)
+    seed = 99
+    this.scene.setTheme(theme)
+    this.scene.update(view, 'me', optionsFor(view, 'me'), null)
+  },
+  /** Waits for the GPU: reading a pixel back can't finish before the drawing has. */
+  finish(): void {
+    const gl = this.inner.renderer.getContext()
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+  },
+  halt(): void {
+    cancelAnimationFrame(this.inner.frame)
+    clearTimeout((this.inner as unknown as { idleTimer?: number }).idleTimer)
+    this.inner.frame = 0
+  },
+  /** One whole frame. */
+  frame(shadows: boolean): void {
+    this.halt()
+    Object.assign(this.inner, { shadowsStale: shadows, pictureStale: true, lastDrawn: 0 })
+    this.inner.draw()
+    this.halt()
+  },
+  /** Milliseconds per frame, each one waited for. */
+  time(shadows: boolean, budget: number): number[] {
+    for (let i = 0; i < 2; i++) this.frame(shadows)
+    this.finish()
+    const out: number[] = []
+    const end = performance.now() + budget
+    while (out.length < 5 || performance.now() < end) {
+      const t = performance.now()
+      this.frame(shadows)
+      this.finish()
+      out.push(performance.now() - t)
+    }
+    return out
+  },
+  /** Draw calls and triangles for one whole frame, every pass included. */
+  count(shadows: boolean): { calls: number; triangles: number } {
+    const { info } = this.inner.renderer
+    info.autoReset = false
+    info.reset()
+    this.frame(shadows)
+    const { calls, triangles } = info.render
+    info.autoReset = true
+    return { calls, triangles }
+  },
+  /**
+   * Plays `ms` of a 60 Hz display on a pretend clock and waits for each frame, so the result does
+   * not depend on how fast this machine is. Returns the frames drawn and the time they took.
+   */
+  play(ms: number, act?: () => void): { drawn: number; cost: number; worst: number } {
+    this.halt()
+    const { inner } = this
+    const { info } = inner.renderer
+    const real = performance.now.bind(performance)
+    let clock = real() + 1e5
+    performance.now = () => clock
+    // Settle first: the jump in time finishes anything in flight.
+    for (let i = 0; i < 3; i++) (clock += 16.7), inner.draw(), this.halt()
+    act?.()
+    info.autoReset = false
+    let [drawn, cost, worst] = [0, 0, 0]
+    for (let t = 0; t < ms; t += 16.7) {
+      clock += 16.7
+      info.reset()
+      const start = real()
+      inner.draw()
+      if (info.render.calls > 0) {
+        this.finish()
+        const spent = real() - start
+        drawn++
+        cost += spent
+        worst = Math.max(worst, spent)
+      }
+      this.halt()
+    }
+    info.autoReset = true
+    performance.now = real
+    return { drawn, cost, worst }
+  },
+  hover(): { drawn: number; cost: number; worst: number } {
+    return this.play(250, () => this.scene!.hover('Diamonds9'))
+  },
+  pixels(): Uint8Array {
+    const gl = this.inner.renderer.getContext()
+    const out = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, out)
+    return out
+  },
+  /** At several points in a card's flight, compares what is on screen with a full redraw. */
+  compareParts(theme: ThemeId): { at: number; visible: number; max: number; box: number[] }[] {
+    this.start(theme)
+    this.halt()
+    const { inner } = this
+    let clock = performance.now() + 1e5
+    performance.now = () => clock
+    for (let i = 0; i < 4; i++) (clock += 16.7), inner.draw(), this.halt()
+    const next: GameView = {
+      ...view,
+      hand: view.hand.filter((c) => c !== 'Diamonds9'),
+      players: view.players.map((p) => (p.id === 'me' ? { ...p, cards: 6 } : p.id === 'c' ? { ...p, cards: 3 } : p)),
+      table: [...view.table, { attack: 'Diamonds9', by: 'me' }, { attack: 'Hearts9', by: 'c' }],
+    }
+    this.scene!.update(next, 'me', optionsFor(next, 'me'), null)
+    const out: { at: number; visible: number; max: number; box: number[] }[] = []
+    for (let t = 40; t <= 520; t += 40) {
+      clock += 40
+      inner.draw()
+      this.halt()
+      if (t % 120 !== 0) continue
+      const part = this.pixels()
+      // Same instant again, all of it. Nothing has moved, so only the method differs.
+      // (Undrawn sway is under a third of a pixel, but it is still a different view.)
+      const { swayDrawn } = inner as unknown as { swayDrawn: number }
+      Object.assign(inner, { shadowsStale: true, pictureStale: true, swayClock: swayDrawn })
+      inner.draw()
+      this.halt()
+      const whole = this.pixels()
+      let [visible, max] = [0, 0]
+      const box = [1e9, 1e9, 0, 0]
+      for (let i = 0; i < part.length; i++) {
+        const d = Math.abs(part[i]! - whole[i]!)
+        if (d > max) max = d
+        if (d > 4) {
+          visible++
+          const x = (i >> 2) % 960
+          const y = Math.floor((i >> 2) / 960)
+          box[0] = Math.min(box[0]!, x), box[1] = Math.min(box[1]!, y), box[2] = Math.max(box[2]!, x), box[3] = Math.max(box[3]!, y)
+        }
+      }
+      out.push({ at: t, visible, max, box })
+    }
+    return out
+  },
+  /** Plays a card from the hand to the table. */
+  playCard(): { drawn: number; cost: number; worst: number } {
+    const next: GameView = {
+      ...view,
+      hand: view.hand.filter((c) => c !== 'Diamonds9'),
+      players: view.players.map((p) => (p.id === 'me' ? { ...p, cards: 6 } : p)),
+      table: [...view.table, { attack: 'Diamonds9', by: 'me' }],
+    }
+    return this.play(500, () => this.scene!.update(next, 'me', optionsFor(next, 'me'), null))
+  },
+}
+export type Bench = typeof bench
+;(window as unknown as { bench: Bench }).bench = bench
+void document.fonts.load('700 80px "Podkova Variable"').then(() => document.body.setAttribute('ready', ''))

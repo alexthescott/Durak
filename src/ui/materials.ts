@@ -1,4 +1,4 @@
-import { MeshPhysicalMaterial, MeshStandardMaterial, Vector2 } from 'three'
+import { MeshPhysicalMaterial, Vector2 } from 'three'
 import { COLORS, backTexture, faceTexture } from './art'
 import type { BackColors } from './art'
 import type { Card } from '../engine/cards'
@@ -29,5 +29,3 @@ export function frontMaterial(card: Card | null): MeshPhysicalMaterial {
 
 export const backMaterial = (colors: BackColors): MeshPhysicalMaterial =>
   new MeshPhysicalMaterial({ ...finish, map: backTexture(colors) })
-
-export const edgeMaterial = (): MeshStandardMaterial => new MeshStandardMaterial({ color: '#d9d4c7', roughness: 0.9 })
