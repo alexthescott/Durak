@@ -1,5 +1,5 @@
 /** Painted textures for tables, blankets and floors. All of them tile, measured in card widths. */
-import { CanvasTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace } from 'three'
+import { CanvasTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace } from 'three'
 import { SUIT_PATHS } from './art'
 
 type Ctx = CanvasRenderingContext2D
@@ -29,6 +29,19 @@ function wrapped(ctx: Ctx, size: number, draw: () => void): void {
       ctx.restore()
     }
   }
+}
+
+/** Paints a layer and blurs it once as a whole; blurring stroke by stroke takes seconds. */
+function softened(ctx: Ctx, size: number, blur: number, paint: (ctx: Ctx) => void): void {
+  const margin = blur * 3
+  const el = document.createElement('canvas')
+  el.width = el.height = size + margin * 2
+  const layer = el.getContext('2d')!
+  layer.translate(margin, margin)
+  paint(layer)
+  ctx.filter = `blur(${blur}px)`
+  ctx.drawImage(el, -margin, -margin)
+  ctx.filter = 'none'
 }
 
 /** Boards running left to right. */
@@ -120,18 +133,18 @@ export function marble(): CanvasTexture {
   return tile(1024, 9, (ctx, size) => {
     ctx.fillStyle = '#0d0c10'
     ctx.fillRect(0, 0, size, size)
-    ctx.filter = 'blur(40px)'
-    for (let i = 0; i < 14; i++) {
-      const [x, y, r] = [Math.random() * size, Math.random() * size, between(60, 160)]
-      ctx.fillStyle = `rgba(74, 70, 92, ${between(0.1, 0.35)})`
-      wrapped(ctx, size, () => {
-        ctx.beginPath()
-        ctx.ellipse(x, y, r, r * 0.4, 0.7, 0, 7)
-        ctx.fill()
-      })
-    }
-    for (let i = 0; i < 22; i++) {
-      const gold = i % 3 === 0
+    softened(ctx, size, 40, (layer) => {
+      for (let i = 0; i < 14; i++) {
+        const [x, y, r] = [Math.random() * size, Math.random() * size, between(60, 160)]
+        layer.fillStyle = `rgba(74, 70, 92, ${between(0.1, 0.35)})`
+        wrapped(layer, size, () => {
+          layer.beginPath()
+          layer.ellipse(x, y, r, r * 0.4, 0.7, 0, 7)
+          layer.fill()
+        })
+      }
+    })
+    const veins = Array.from({ length: 22 }, (_, i) => {
       const start: [number, number] = [Math.random() * size, Math.random() * size]
       const points = [start]
       let angle = 0.7 + between(-0.4, 0.4)
@@ -140,20 +153,21 @@ export function marble(): CanvasTexture {
         angle += between(-0.35, 0.35)
         points.push([x + Math.cos(angle) * 22, y + Math.sin(angle) * 22])
       }
-      const width = between(0.8, 3.2)
-      const line = () => {
-        ctx.beginPath()
-        for (const [x, y] of points) ctx.lineTo(x, y)
-        ctx.stroke()
-      }
-      for (const [blur, scale, alpha] of [['5px', 4, 0.28], ['0.6px', 1, 0.75]] as const) {
-        ctx.filter = `blur(${blur})`
-        ctx.lineWidth = width * scale
-        ctx.strokeStyle = gold ? `rgba(214, 164, 74, ${alpha})` : `rgba(214, 210, 226, ${alpha * 0.7})`
-        wrapped(ctx, size, line)
+      return { points, width: between(0.8, 3.2), color: i % 3 === 0 ? '214, 164, 74' : '190, 186, 206' }
+    })
+    const drawVeins = (layer: Ctx, scale: number, alpha: number) => {
+      for (const { points, width, color } of veins) {
+        layer.lineWidth = width * scale
+        layer.strokeStyle = `rgba(${color}, ${alpha})`
+        wrapped(layer, size, () => {
+          layer.beginPath()
+          for (const [x, y] of points) layer.lineTo(x, y)
+          layer.stroke()
+        })
       }
     }
-    ctx.filter = 'none'
+    softened(ctx, size, 5, (layer) => drawVeins(layer, 4, 0.22))
+    drawVeins(ctx, 1, 0.6)
   })
 }
 
@@ -191,6 +205,38 @@ export function carpet(): CanvasTexture {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.12)'
     for (let i = 0; i < size; i += 4) ctx.fillRect(0, i, size, 2)
   })
+}
+
+/** Uneven wear, for roughness maps: bright is rough, dark is polished by years of sleeves. */
+export function smudges(span: number): CanvasTexture {
+  const t = tile(512, span, (ctx, size) => {
+    ctx.fillStyle = '#c8c8c8'
+    ctx.fillRect(0, 0, size, size)
+    softened(ctx, size, 14, (layer) => {
+      for (let i = 0; i < 90; i++) {
+        const [x, y, r] = [Math.random() * size, Math.random() * size, between(14, 70)]
+        const [flat, turn, v] = [between(0.3, 1), between(0, 3), between(110, 255)]
+        layer.fillStyle = `rgba(${v}, ${v}, ${v}, 0.4)`
+        wrapped(layer, size, () => {
+          layer.beginPath()
+          layer.ellipse(x, y, r, r * flat, turn, 0, 7)
+          layer.fill()
+        })
+      }
+    })
+  })
+  t.colorSpace = NoColorSpace
+  return t
+}
+
+/** Over-and-under threads, for cloth. */
+export function weave(): DataTexture {
+  const t = normalMap(64, (x, y) => {
+    const over = (Math.floor(x / 8) + Math.floor(y / 8)) % 2
+    return Math.sin((((over ? x : y) % 8) / 8) * Math.PI) * 1.4
+  })
+  t.repeat.set(5, 5)
+  return t
 }
 
 /** Turns a height function into a repeating normal map. */

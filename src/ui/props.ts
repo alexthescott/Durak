@@ -5,7 +5,6 @@ import {
   Group,
   LatheGeometry,
   Mesh,
-  MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   Shape,
@@ -36,7 +35,7 @@ const turned = (points: Point[], sides = 40) => new LatheGeometry(points.map(([r
 const shiny = (color: string, roughness = 0.35) =>
   new MeshPhysicalMaterial({ color, roughness, clearcoat: 0.5, clearcoatRoughness: 0.2, side: 2 })
 const glass = () =>
-  new MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.24, roughness: 0.05, clearcoat: 1, side: 2, depthWrite: false })
+  new MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.16, roughness: 0.05, clearcoat: 1, side: 2, depthWrite: false })
 const metal = (color: string, roughness = 0.25) => new MeshStandardMaterial({ color, metalness: 1, roughness })
 
 /** The same scatter every time, so props don't rearrange themselves. */
@@ -47,8 +46,8 @@ const scatter = (i: number, seed: number) => {
 
 export const beer = () =>
   build((part) => {
-    part(new CylinderGeometry(0.72, 0.72, 0.05, 48), new MeshStandardMaterial({ color: '#b98d5a', roughness: 1 }), [0, 0.025, 0])
-    part(turned([[0, 0.12], [0.4, 0.12], [0.42, 1.08], [0, 1.08]]), new MeshPhysicalMaterial({ color: '#e08a12', roughness: 0.2, emissive: '#7a3c00', emissiveIntensity: 0.7 }))
+    part(turned([[0, 0], [0.7, 0], [0.72, 0.02], [0.72, 0.035], [0.7, 0.055], [0, 0.055]], 56), new MeshStandardMaterial({ color: '#b98d5a', roughness: 1 }))
+    part(turned([[0, 0.12], [0.4, 0.12], [0.42, 1.08], [0, 1.08]]), new MeshPhysicalMaterial({ color: '#c96a00', roughness: 0.25, emissive: '#b34f00', emissiveIntensity: 0.6 }))
     part(turned([[0, 1.05], [0.42, 1.05], [0.46, 1.2], [0.4, 1.32], [0.2, 1.36], [0, 1.34]]), new MeshStandardMaterial({ color: '#fff3da', roughness: 1 }))
     part(turned([[0, 0.05], [0.46, 0.05], [0.48, 0.12], [0.48, 1.26], [0.45, 1.26]]), glass())
     part(new TorusGeometry(0.3, 0.07, 12, 32, Math.PI), glass(), [0.46, 0.66, 0]).rotation.z = -Math.PI / 2
@@ -134,7 +133,7 @@ export const candelabra = () =>
   build((part) => {
     const gold = metal('#d9a441')
     const wax = new MeshStandardMaterial({ color: '#f5ead2', roughness: 0.6, emissive: '#7a4a18', emissiveIntensity: 0.4 })
-    const flame = new MeshBasicMaterial({ color: '#ffd98a', toneMapped: false })
+    const flame = new MeshStandardMaterial({ color: '#ffd98a', emissive: '#ffb347', emissiveIntensity: 5 })
     part(turned([[0, 0], [0.5, 0], [0.52, 0.06], [0.3, 0.14], [0.12, 0.26], [0.08, 0.5], [0.15, 0.62], [0.07, 0.74], [0.07, 1.1], [0, 1.1]]), gold)
     part(new TorusGeometry(0.52, 0.045, 12, 40, Math.PI), gold, [0, 1.15, 0]).rotation.z = Math.PI
     for (const [x, y] of [[-0.52, 1.12], [0, 1.12], [0.52, 1.12]] as Point[]) {
@@ -155,8 +154,9 @@ export const coins = () =>
   build((part) => {
     // Flat faces have little to mirror, so coins get some plain colour too.
     const gold = new MeshStandardMaterial({ color: '#e8b64e', metalness: 0.45, roughness: 0.4 })
+    const coin = turned([[0, -0.018], [0.19, -0.018], [0.2, -0.027], [0.23, -0.027], [0.24, -0.018], [0.24, 0.018], [0.23, 0.027], [0.2, 0.027], [0.19, 0.018], [0, 0.018]], 36)
     for (let i = 0; i < 7; i++) {
-      part(new CylinderGeometry(0.24, 0.24, 0.055, 32), gold, [scatter(i, 8) * 0.05, 0.03 + i * 0.058, scatter(i, 9) * 0.05])
+      part(coin, gold, [scatter(i, 8) * 0.05, 0.03 + i * 0.058, scatter(i, 9) * 0.05])
     }
-    for (const [x, z] of [[0.5, 0.25], [0.1, 0.52], [-0.45, 0.3]] as Point[]) part(new CylinderGeometry(0.24, 0.24, 0.055, 32), gold, [x, 0.03, z])
+    for (const [x, z] of [[0.5, 0.25], [0.1, 0.52], [-0.45, 0.3]] as Point[]) part(coin, gold, [x, 0.03, z])
   })

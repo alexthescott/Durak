@@ -94,6 +94,14 @@ export class HostRoom implements Room {
     this.commit()
   }
 
+  /** After a game, back to the lobby, where people and bots can be added or removed. */
+  toLobby(): void {
+    if (this.playing) return
+    this.room.members = this.room.members.filter((m) => !m.gone)
+    delete this.room.game
+    this.commit()
+  }
+
   setTheme(theme: ThemeId): void {
     if (theme === this.room.theme) return
     this.room.theme = theme

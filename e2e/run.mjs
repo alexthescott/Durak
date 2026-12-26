@@ -133,7 +133,9 @@ try {
   assert.ok(fools === 1 || results.every((r) => r.startsWith('A draw')), results.join(' / '))
   log(`finished: ${results.join(' / ')}`)
 
-  await press(alex.locator('#again'))
+  await press(alex.locator('#lobby'))
+  await sam.waitForSelector('.lobby')
+  await press(alex.locator('#start'))
   for (const p of everyone) await p.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 6)
   log('dealt a second game')
 

@@ -5,10 +5,11 @@ import type { Card, Suit } from '../engine/cards'
 
 export const CARD_FONT = '"Podkova Variable", Georgia, serif'
 export const COLORS = {
+  // Inks are printed a shade deeper than they should look: ACES tone mapping lifts and softens them.
   stock: '#fbf9f4',
-  ink: '#1b1a24',
-  red: '#c0323a',
-  periwinkle: '#4c4be0',
+  ink: '#0f0e16',
+  red: '#b0141f',
+  periwinkle: '#3a38d8',
   lavender: '#d8d6ff',
   brass: '#e0b354',
 }
@@ -212,7 +213,7 @@ export interface BackColors {
 }
 export const CLASSIC_BACK: BackColors = {
   ground: COLORS.periwinkle,
-  pattern: '#6a69f2',
+  pattern: '#5553ee',
   line: COLORS.lavender,
   medal: COLORS.periwinkle,
   cap: COLORS.lavender,

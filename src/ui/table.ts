@@ -1,14 +1,16 @@
 import {
-  AmbientLight,
+  ACESFilmicToneMapping,
   CatmullRomCurve3,
   Color,
   DirectionalLight,
   Euler,
   ExtrudeGeometry,
+  FogExp2,
   Group,
+  HalfFloatType,
+  HemisphereLight,
   Mesh,
   MeshBasicMaterial,
-  NeutralToneMapping,
   PCFShadowMap,
   PlaneGeometry,
   PerspectiveCamera,
@@ -18,13 +20,21 @@ import {
   Scene,
   Shape,
   SpotLight,
+  Spherical,
+  SRGBColorSpace,
   TubeGeometry,
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three'
-import type { Material, MeshPhysicalMaterial, Texture } from 'three'
+import type { Material, MeshPhysicalMaterial, MeshStandardMaterial } from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import type { GameView, Options } from '../engine/view'
@@ -34,7 +44,10 @@ import { CARD_H, CARD_T, CARD_W, cardGeometry, foolsCap, outlineGeometry } from 
 import { SETTINGS } from './settings'
 import type { Setting } from './settings'
 
-/** Where a card belongs. Cards in your hand are placed relative to the screen, not the table. */
+/**
+ * Where a card belongs. For cards in your hand this is relative to the camera rather than the
+ * table, so they stay put on screen while you look around.
+ */
 interface Spot {
   pos: Vector3
   quat: Quaternion
@@ -63,6 +76,9 @@ const FACE_UP = new Quaternion().setFromEuler(new Euler(-Math.PI / 2, 0, 0))
 const FACE_DOWN = new Quaternion().setFromEuler(new Euler(Math.PI / 2, 0, 0))
 const Z = new Vector3(0, 0, 1)
 const HAND_DISTANCE = 6
+/** Idle camera sway: how far, in radians, and how long one breath takes, in seconds. */
+const SWAY = 0.007
+const BREATH = 11
 const MAX_FAN = 12
 
 /** The same card always lies slightly askew the same way. */
@@ -76,12 +92,22 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3
 export class TableScene {
   onHand: (card: Card) => void = () => {}
   onTarget: (card: Card) => void = () => {}
-  /** Fires whenever things may have moved on screen, so labels can follow. */
+  /** Fires when what is on the table changed, so labels need rebuilding. */
   onLayout: () => void = () => {}
+  /** Fires when only the view moved, so labels need to follow. */
+  onView: () => void = () => {}
 
   private renderer: WebGLRenderer
   private scene = new Scene()
   private camera = new PerspectiveCamera(30, 1, 0.1, 100)
+  /** Where the player has turned the view to. The camera follows it, plus the idle sway. */
+  private orbit = new PerspectiveCamera()
+  private controls: OrbitControls
+  /** Null on phones, where bloom costs more battery than it's worth. */
+  private composer: EffectComposer | null = null
+  private touch = matchMedia('(pointer: coarse)')
+  private shadowsStale = true
+  private lastDrawn = 0
   private geometry = cardGeometry()
   private edge = edgeMaterial()
   /** Seen face on, a card's sides are thinner than a pixel and only flicker through the next card. */
@@ -96,7 +122,8 @@ export class TableScene {
   private furnishedFor = ''
   private lamp = new SpotLight()
   private fill = new DirectionalLight()
-  private ambient = new AmbientLight()
+  private rimLight = new DirectionalLight()
+  private sky = new HemisphereLight()
   private cap: Group = foolsCap()
   private capDrop: { start: number } | null = null
   private portrait = false
@@ -105,6 +132,7 @@ export class TableScene {
   private width = 1
   private height = 1
   private frame = 0
+  private viewCentre = 0
   private reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
   private game: GameView | null = null
@@ -117,9 +145,13 @@ export class TableScene {
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true })
-    this.renderer.toneMapping = NeutralToneMapping
+    this.renderer.outputColorSpace = SRGBColorSpace
+    this.renderer.toneMapping = ACESFilmicToneMapping
     this.renderer.shadowMap.enabled = true
+    // The soft one: three.js folded PCFSoftShadowMap into this type.
     this.renderer.shadowMap.type = PCFShadowMap
+    // Lights never move, so shadows are only redrawn when a card does.
+    this.renderer.shadowMap.autoUpdate = false
 
     const pmrem = new PMREMGenerator(this.renderer)
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
@@ -129,27 +161,49 @@ export class TableScene {
     this.cap.visible = false
     this.scene.add(this.furniture, this.cap, this.camera)
 
+    // Ours first: a press on a card must switch the controls off before they see it.
+    this.listen()
+    this.controls = new OrbitControls(this.orbit, canvas)
+    this.controls.enableDamping = !this.reduceMotion.matches
+    this.controls.dampingFactor = 0.05
+    this.controls.enablePan = false
+    this.controls.rotateSpeed = 0.35
+    this.controls.zoomSpeed = 0.5
+    this.controls.addEventListener('change', () => this.wake())
+
+    if (!this.touch.matches) {
+      const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 })
+      this.composer = new EffectComposer(this.renderer, target)
+      this.composer.addPass(new RenderPass(this.scene, this.camera))
+      // Card stock sits just under the threshold: flames and polished brass glow, faces stay crisp.
+      this.composer.addPass(new UnrealBloomPass(new Vector2(1, 1), 0.3, 0.5, 1.5))
+      this.composer.addPass(new OutputPass())
+    }
+    document.addEventListener('visibilitychange', () => this.wake())
+
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!)
     this.resize()
-    this.listen()
   }
 
   private addLights(): void {
-    const { lamp, fill, ambient } = this
+    const { lamp, fill, rimLight, sky } = this
     lamp.castShadow = true
     lamp.decay = 2
     lamp.shadow.mapSize.set(2048, 2048)
-    lamp.shadow.bias = -0.0004
+    lamp.shadow.bias = -0.0005
     lamp.shadow.normalBias = 0.01
     lamp.shadow.radius = 5
     // Comes from behind the player, so the cards in their hand are evenly lit.
     fill.position.set(1, 9, 9)
-    this.scene.add(lamp, lamp.target, fill, ambient)
+    // From across the table, to pick out far edges.
+    rimLight.position.set(3, 5, -9)
+    this.scene.add(lamp, lamp.target, fill, rimLight, sky)
     this.applyLight()
   }
 
   private applyLight(): void {
-    const { lamp, fill, ambient, setting } = this
+    const { lamp, fill, rimLight, sky, setting } = this
+    this.renderer.toneMappingExposure = setting.exposure
     lamp.color.set(setting.lamp.color)
     lamp.intensity = setting.lamp.intensity
     lamp.angle = setting.lamp.angle
@@ -160,9 +214,13 @@ export class TableScene {
     lamp.shadow.camera.updateProjectionMatrix()
     fill.color.set(setting.fill[0])
     fill.intensity = setting.fill[1]
-    ambient.color.set(setting.ambient[0])
-    ambient.intensity = setting.ambient[1]
+    rimLight.color.set(setting.rimLight[0])
+    rimLight.intensity = setting.rimLight[1]
+    sky.color.set(setting.sky[0])
+    sky.groundColor.set(setting.sky[1])
+    sky.intensity = setting.sky[2]
     this.scene.background = new Color(setting.background)
+    this.scene.fog = new FogExp2(setting.background, setting.haze)
     this.scene.environmentIntensity = setting.reflections
   }
 
@@ -189,9 +247,8 @@ export class TableScene {
       old.traverse((o) => {
         if (!(o instanceof Mesh)) return
         o.geometry.dispose()
-        for (const m of [o.material].flat() as (Material & { map?: Texture | null; normalMap?: Texture | null })[]) {
-          m.map?.dispose()
-          m.normalMap?.dispose()
+        for (const m of [o.material].flat() as MeshStandardMaterial[]) {
+          for (const map of [m.map, m.normalMap, m.bumpMap, m.roughnessMap]) map?.dispose()
           m.dispose()
         }
       })
@@ -210,8 +267,11 @@ export class TableScene {
       outline.absarc(-rx + r, -rz + r, r, Math.PI, Math.PI * 1.5, false)
     }
     // Extruding keeps texture coordinates in table units, so patterns stay to scale at any size.
-    const board = new ExtrudeGeometry(outline, { depth: thickness, bevelEnabled: false, curveSegments: 72 })
-    board.rotateX(-Math.PI / 2).translate(0, -thickness, 0)
+    const bevel = Math.min(0.09, thickness / 3)
+    const board = new ExtrudeGeometry(outline, {
+      depth: thickness - bevel * 2, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 5, curveSegments: 72,
+    })
+    board.rotateX(-Math.PI / 2).translate(0, bevel - thickness, 0)
     const surface = new Mesh(board, top())
     surface.receiveShadow = surface.castShadow = true
     this.furniture.add(surface)
@@ -222,8 +282,9 @@ export class TableScene {
         const a = (i / 96) * Math.PI * 2
         return new Vector3(Math.cos(a) * rx, rim.lift, Math.sin(a) * rz)
       })
-      const material = rim.material() as Material & { map?: Texture | null }
-      material.map?.repeat.set(12, 0.5)
+      const material = rim.material()
+      for (const map of [material.map, material.bumpMap]) map?.repeat.set(12, 0.5)
+      material.roughnessMap?.repeat.set(16, 1)
       const tube = new Mesh(new TubeGeometry(new CatmullRomCurve3(points, true), 192, rim.radius, 18, true), material)
       tube.castShadow = tube.receiveShadow = true
       this.furniture.add(tube)
@@ -346,7 +407,10 @@ export class TableScene {
     this.portrait = this.width / this.height < 0.9
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
     this.renderer.setSize(this.width, this.height, false)
+    this.composer?.setPixelRatio(this.renderer.getPixelRatio())
+    this.composer?.setSize(this.width, this.height)
     this.frameCamera()
+    this.anchorView()
     const [rx, rz] = this.portrait ? [3.7, 5.3] : this.setting.size
     this.furnish(rx, rz)
     if (this.game) this.place(true, false, false)
@@ -364,6 +428,7 @@ export class TableScene {
     const tilt = this.portrait ? 1.12 : 1.02
     if (this.closeUp) {
       const [d, z] = this.portrait ? [16.5, -0.4] : [12.5, -0.35]
+      this.viewCentre = z
       cam.position.set(0, Math.sin(0.9) * d, z + Math.cos(0.9) * d)
       cam.lookAt(0, 0, z)
       cam.updateMatrixWorld()
@@ -377,6 +442,7 @@ export class TableScene {
       for (let i = 0; i < 24; i++) {
         const z = (lo + hi) / 2
         cam.position.set(0, Math.sin(tilt) * d, z + Math.cos(tilt) * d)
+        this.viewCentre = z
         cam.lookAt(0, 0, z)
         cam.updateMatrixWorld()
         if (corner.set(0, 0, top).project(cam).y > topLimit) hi = z
@@ -385,6 +451,22 @@ export class TableScene {
       const wide = Math.max(corner.set(x, 0, top).project(cam).x, corner.set(x, 0, bottom).project(cam).x)
       if (wide <= 1 && corner.set(0, 0, bottom).project(cam).y >= bottomLimit) break
     }
+  }
+
+  /** Lets the player lean and peer around from the framed view, but never lose the table. */
+  private anchorView(): void {
+    const { camera, controls, orbit } = this
+    controls.target.set(0, 0, this.viewCentre)
+    orbit.position.copy(camera.position)
+    orbit.quaternion.copy(camera.quaternion)
+    const { phi, radius } = new Spherical().setFromVector3(camera.position.clone().sub(controls.target))
+    controls.minAzimuthAngle = -0.4
+    controls.maxAzimuthAngle = 0.4
+    controls.minPolarAngle = Math.max(0.05, phi - 0.35)
+    controls.maxPolarAngle = phi + 0.22
+    controls.minDistance = radius * 0.72
+    controls.maxDistance = radius * 1.12
+    controls.update()
   }
 
   private toScreen(p: Vector3): Screen {
@@ -504,8 +586,8 @@ export class TableScene {
       this.handSlots.push({ card, left: x - w / 2, right: x + w / 2, top: this.height - 14 - h * 1.05 })
       const pos = new Vector3((x - this.width / 2) * perPx, (this.height / 2 - y) * perPx, -HAND_DISTANCE + i * 0.022)
       return {
-        pos: this.camera.localToWorld(pos),
-        quat: spin(this.camera.quaternion, -mid * turn),
+        pos,
+        quat: new Quaternion().setFromAxisAngle(Z, -mid * turn),
         scale: (h * perPx) / CARD_H,
         inHand: true,
       }
@@ -554,19 +636,34 @@ export class TableScene {
 
   private send(card: CardMesh, spot: Spot, delay: number, duration = 420): void {
     const same =
-      card.to.pos.distanceTo(spot.pos) < 1e-4 && card.to.quat.angleTo(spot.quat) < 1e-3 && card.to.scale === spot.scale
+      Boolean(card.to.inHand) === Boolean(spot.inHand) && card.to.pos.distanceTo(spot.pos) < 1e-4 && card.to.quat.angleTo(spot.quat) < 1e-3 && card.to.scale === spot.scale
     if (same) return
     const { mesh } = card
-    card.from = { pos: mesh.position.clone(), quat: mesh.quaternion.clone(), scale: mesh.scale.x }
     const sliding = Boolean(card.to.inHand && spot.inHand)
+    card.from = { pos: mesh.position.clone(), quat: mesh.quaternion.clone(), scale: mesh.scale.x, inHand: sliding }
+    if (sliding) {
+      this.camera.worldToLocal(card.from.pos)
+      card.from.quat.premultiply(this.camera.quaternion.clone().invert())
+    }
     card.to = spot
     card.start = performance.now() + delay
     card.duration = this.reduceMotion.matches ? 0 : sliding ? 160 : duration
-    card.arc = sliding ? 0 : Math.min(1.1, card.from.pos.distanceTo(spot.pos) * 0.16)
+    card.arc = sliding ? 0 : Math.min(1.1, card.from.pos.distanceTo(this.inWorld(spot).pos) * 0.16)
+  }
+
+  private inWorld(spot: Spot): Spot {
+    if (!spot.inHand) return spot
+    return {
+      ...spot,
+      pos: this.camera.localToWorld(spot.pos.clone()),
+      quat: this.camera.quaternion.clone().multiply(spot.quat),
+    }
   }
 
   private pose(card: CardMesh, t: number): void {
-    const { mesh, from, to } = card
+    const { mesh } = card
+    const from = this.inWorld(card.from)
+    const to = this.inWorld(card.to)
     const e = easeOut(t)
     mesh.position.lerpVectors(from.pos, to.pos, e)
     mesh.position.y += Math.sin(Math.PI * e) * card.arc
@@ -602,7 +699,7 @@ export class TableScene {
   }
 
   private originFor(id: string): Spot {
-    if (id === this.me) return { ...this.handSpots(['Spades2'])[0]!, inHand: false }
+    if (id === this.me) return this.handSpots(['Spades2'])[0]!
     const count = this.game?.players.find((p) => p.id === id)?.cards ?? 1
     return this.seatSpot(id, Math.floor(Math.min(count, MAX_FAN) / 2), count)
   }
@@ -665,7 +762,7 @@ export class TableScene {
       const front = this.cards.get(card)?.front
       front?.color.set(!deciding || playable ? '#ffffff' : '#8d8d99')
       // Your hand is outside the pool of lamplight, so it needs a little help to read as white.
-      front?.emissive.set(!deciding || playable ? '#5c5a55' : '#101014')
+      front?.emissive.set(!deciding || playable ? '#2e2d2a' : '#08080a')
     }
     for (const { attack, defence } of game.table) {
       for (const card of [attack, defence]) if (card) this.cards.get(card)?.front.emissive.set('#000000')
@@ -700,12 +797,13 @@ export class TableScene {
       const at = point(e)
       const card = this.handAt(at)
       this.hover(card)
-      canvas.style.cursor = card || this.targetAt(at) ? 'pointer' : ''
+      canvas.style.cursor = card || this.targetAt(at) ? 'pointer' : this.closeUp ? '' : 'grab'
     })
     canvas.addEventListener('pointerleave', () => this.hover(null))
     canvas.addEventListener('pointerdown', (e) => {
       const at = point(e)
       pressed = this.handAt(at) ?? this.targetAt(at)
+      this.controls.enabled = !pressed && !this.closeUp
       this.hover(this.handAt(at))
     })
     canvas.addEventListener('pointerup', (e) => {
@@ -738,30 +836,60 @@ export class TableScene {
 
   // --- Drawing --------------------------------------------------------------------------------
 
-  /** Draws until everything has settled, then stops, so an idle table costs nothing. */
+  /** Something on the table changed. */
   private redraw(): void {
+    this.shadowsStale = true
     this.onLayout()
+    this.wake()
+  }
+
+  private wake(): void {
     if (!this.frame) this.frame = requestAnimationFrame(() => this.draw())
   }
 
   private draw(): void {
     this.frame = 0
+    if (document.hidden) return
     const now = performance.now()
-    let moving = false
-    for (const [key, card] of this.cards) {
-      const end = card.start + card.duration
-      if (now < card.start) moving = true
-      else if (now < end) {
-        moving = true
-        this.pose(card, (now - card.start) / card.duration)
-      } else {
+    let moving = this.capDrop ? this.dropCap(now) : false
+    for (const card of this.cards.values()) if (now < card.start + card.duration) moving = true
+
+    // Phones and anyone who asked for less motion get a still camera and an idle GPU.
+    const swaying = !this.reduceMotion.matches && !this.touch.matches
+    // Alone, the sway is slow enough that half the frames will do.
+    if (swaying && !moving && !this.shadowsStale && now - this.lastDrawn < 30) return this.wake()
+    this.lastDrawn = now
+    const turned = this.controls.update()
+    this.moveCamera(swaying ? now / 1000 : null)
+
+    for (const [key, card] of [...this.cards]) {
+      if (now < card.start) this.pose(card, 0)
+      else if (now < card.start + card.duration) this.pose(card, (now - card.start) / card.duration)
+      else {
         this.pose(card, 1)
         if (card.leaving) this.drop(key)
       }
     }
-    if (this.capDrop) moving = this.dropCap(now) || moving
-    this.renderer.render(this.scene, this.camera)
-    if (moving) this.frame = requestAnimationFrame(() => this.draw())
+    this.renderer.shadowMap.needsUpdate = moving || this.shadowsStale
+    this.shadowsStale = false
+    if (this.composer) this.composer.render()
+    else this.renderer.render(this.scene, this.camera)
+    this.onView()
+    if (moving || turned || swaying) this.wake()
+  }
+
+  /** Follows the player's view, breathing very slightly around it. */
+  private moveCamera(seconds: number | null): void {
+    const { camera, orbit, controls } = this
+    const arm = new Spherical().setFromVector3(orbit.position.clone().sub(controls.target))
+    if (seconds !== null) {
+      const phase = (seconds / BREATH) * Math.PI * 2
+      arm.theta += Math.sin(phase) * SWAY
+      arm.phi += Math.sin(phase * 0.63 + 1) * SWAY * 0.6
+    }
+    camera.position.setFromSpherical(arm).add(controls.target)
+    camera.lookAt(controls.target)
+    camera.updateMatrixWorld()
   }
 
   private dropCap(now: number): boolean {

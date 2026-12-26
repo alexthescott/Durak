@@ -13,7 +13,8 @@ linen.repeat.set(9, 12.6)
 
 const finish = {
   roughness: 0.5,
-  clearcoat: 0.22,
+  specularIntensity: 0.6,
+  clearcoat: 0.12,
   clearcoatRoughness: 0.38,
   normalMap: linen,
   normalScale: new Vector2(0.16, 0.16),

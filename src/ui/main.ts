@@ -389,27 +389,41 @@ function result(game: GameView): HTMLElement {
     h('h2', { role: 'status' }, title),
     losers.length > 0 && h('p', { class: 'tally' }, 'Times the fool: ', losers.map((m) => `${m.name} ${m.losses}`).join(', ')),
     host
-      ? h('button', { id: 'again', class: 'primary', disabled: view!.members.length < MIN_PLAYERS, onclick: () => host.start() }, 'Deal again')
+      ? h('div', { class: 'row' },
+          h('button', { id: 'lobby', onclick: () => host.toLobby() }, 'Change players'),
+          h('button', { id: 'again', class: 'primary', disabled: view!.members.length < MIN_PLAYERS, onclick: () => host.start() }, 'Deal again'),
+        )
       : h('p', {}, `Waiting for ${nameOf(view!.members.find((m) => m.host)!.id)} to deal again.`),
   )
 }
 
 /** Name tags float over the 3D seats, so they are placed from the scene's own layout. */
+let following: { el: HTMLElement; anchor: () => { x: number; y: number } | null }[] = []
+
+function followView(): void {
+  const half = Math.min(78, innerWidth * 0.14)
+  for (const { el, anchor } of following) {
+    const at = anchor()
+    if (!at) continue
+    const x = Math.min(innerWidth - half, Math.max(half, at.x))
+    el.style.transform = `translate(${x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, 0)`
+  }
+}
+
 function placeLabels(): void {
   const view = room?.view
+  following = []
   if (!view) return render(labels)
   const { game } = view
   const host = room instanceof HostRoom ? room : null
-  const place = (el: HTMLElement, at: { x: number; y: number }) => {
-    const half = Math.min(78, innerWidth * 0.14)
-    el.style.transform = `translate(${Math.min(innerWidth - half, Math.max(half, at.x))}px, ${at.y}px) translate(-50%, 0)`
+  const place = (el: HTMLElement, anchor: () => { x: number; y: number } | null) => {
+    following.push({ el, anchor })
     return el
   }
   const ids = (game && !game.over ? game.players : view.members).map((p) => p.id).filter((id) => id !== room!.me)
   const tags = ids.map((id) => {
-    const at = table.seatOnScreen(id)
     const m = member(id)
-    if (!at || !m) return null
+    if (!m) return null
     const p = game?.players.find((x) => x.id === id)
     const out = game?.finished.includes(id)
     const role = !m.online ? 'offline'
@@ -427,7 +441,7 @@ function placeLabels(): void {
         host && !m.online && !m.bot && game && !game.over &&
           h('button', { onclick: () => host.coverFor(id) }, 'Let the computer play'),
       ),
-      at,
+      () => table.seatOnScreen(id),
     )
   })
   const deck = game && !game.over &&
@@ -435,9 +449,10 @@ function placeLabels(): void {
       h('div', { class: 'deck' },
         suitIcon(game.trumpCard),
         h('span', {}, h('i', {}, 'trump, '), game.deck > 0 ? `${game.deck} left` : 'deck empty')),
-      table.deckOnScreen(),
+      () => table.deckOnScreen(),
     )
   render(labels, ...tags, deck)
+  followView()
 }
 
 // --- Dialogs ------------------------------------------------------------------------------------
@@ -495,6 +510,7 @@ async function start(): Promise<void> {
   table.onHand = playCard
   table.onTarget = playOnto
   table.onLayout = placeLabels
+  table.onView = followView
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && selected && !dialog.open) {
       selected = null

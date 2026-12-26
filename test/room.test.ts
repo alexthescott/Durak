@@ -257,6 +257,9 @@ describe('rooms', () => {
       host.tick()
     }
     expect(host.view.game!.over).toBeDefined()
+    host.toLobby()
+    expect(host.view.game).toBeUndefined()
+    expect(host.view.members).toHaveLength(2)
     host.start()
     expect(host.view.members.map((m) => m.name)).not.toContain('Ann')
   })

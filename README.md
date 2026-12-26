@@ -1,10 +1,28 @@
-# Durak Python3 🃏
+# Durak 🃏
 
-Durak is a popular Russian card game, typically played with 3-6 people. The objective is to not be the final player with cards remaining. Although there are many variations, the rules presented below describe *modified seige durak*, which is my prefered durak flavor, and arguably the best way to play.
+Play Durak online with two to six people, each on their own computer or phone. One person hosts a room and shares the link; everyone else opens it and sits down. There is nothing to install and no account.
 
-![alt text](https://github.com/alexthescott/Durak-Python/blob/master/12-16-2019ScreenShot.png)
+**Play: https://alexthescott.github.io/Durak-Python/**
 
----
+![The Mansion table](docs/mansion.jpg)
+
+The host picks the table: Classic, Bar, Picnic, Dining room or Mansion.
+
+![The Classic, Bar, Picnic and Dining room tables](docs/themes.jpg)
+
+## Playing with friends
+
+1. Enter your name and choose **Host a game**.
+2. Choose **Copy invite link** and send it, or read out the six-character room code.
+3. Pick a table, fill empty seats with computer players if you like, and choose **Deal**.
+
+Click a card to play it. Drag the table to look around. Your seat survives a reload.
+
+The game runs in the host's browser, so the host needs to keep their tab open. If they reload or lose their connection, the game picks up where it was once they are back. If a guest drops out, the host can let the computer play for them until they return.
+
+## The rules
+
+Durak is a popular Russian card game. The objective is to not be the final player with cards remaining. Although there are many variations, the rules below describe *modified siege durak*, my preferred durak flavor, and arguably the best way to play. In the game the *Uber Suit* goes by its usual name, trump.
 
 ### First Attack
 To begin, each player is dealt 6 cards. The top card from the deck is flipped and placed next to the deck. The suit of the flipped card denotes the *Uber Suit*. The player with the lowest card (2's are low) begins the first attack by playing a card on the table. Players attack to the left, and defend from the right. 
@@ -21,7 +39,35 @@ If the defender is able to defend every card they are attacked with, the table i
 ### End Game
 Once all of the cards from the deck are gone, players continue battling untile a single player remains. The final player remaining after the last defence is the durak, or 'fool'. This is to say that every player wins excluding one luckly loser 😁
 
----
-Don't be the 'fool'... 
+Don't be the fool.
 
-[Durak Wikipedia](https://en.wikipedia.org/wiki/Durak)
+[Durak on Wikipedia](https://en.wikipedia.org/wiki/Durak)
+
+## How it works
+
+GitHub Pages only serves files, so there is no game server. The host's browser is the referee: it holds the deck, checks every move, and sends each player only what they are allowed to see.
+
+Browsers find each other through three free public MQTT brokers (EMQX, HiveMQ and Mosquitto). Every message goes through all of them, so one going down does not interrupt a game. The brokers only see encrypted data. The room code is the key to the room, and each player's hand is encrypted again so that only that player can read it. The host's browser does hold every hand, so a host who opens the developer tools could cheat. Play with people you like.
+
+| Path | What is there |
+| --- | --- |
+| `src/engine` | Rules, per-player views and the computer player. No network or graphics. |
+| `src/net` | Encryption, relays, and the host and guest sides of a room. |
+| `src/ui` | The Three.js table and the interface. `settings.ts` defines the themes. |
+| `test`, `e2e` | Unit tests, and a full game between three real browsers. |
+
+## Development
+
+```sh
+npm install
+npm run dev         # local server
+npm test            # rules and networking
+npm run test:e2e    # needs Chromium: npx playwright install chromium
+npm run build       # static site in dist/
+```
+
+To use your own MQTT brokers, set `VITE_BROKERS` to a comma-separated list of `wss://` URLs when building.
+
+Pushing to `master` tests, builds and publishes the site. This needs **Settings → Pages → Source** set to **GitHub Actions** once.
+
+This began in 2019 as a pygame project. That code is in the git history, and its card art and fonts are still in `Res/`.
