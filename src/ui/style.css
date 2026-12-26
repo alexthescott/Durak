@@ -174,8 +174,8 @@ dialog h3 + p { color: var(--soft); }
   .seat .name { font-size: 16px; }
   .share { flex-wrap: wrap; }
   /* Keeps the levels on one line, so they read as a scale. */
-  .picker:not(:has(.swatch)) { gap: 6px; }
-  .picker:not(:has(.swatch)) button { padding-inline: 9px; }
+  .picker:not(:has(.swatch)) { display: grid; grid-template-columns: repeat(4, auto); gap: 4px; width: 100%; }
+  .picker:not(:has(.swatch)) button { justify-content: center; padding-inline: 2px; }
 }
 @media (max-height: 560px) and (min-aspect-ratio: 9/10) {
   h1 { font-size: 72px; }
