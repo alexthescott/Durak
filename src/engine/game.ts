@@ -55,10 +55,13 @@ export interface Game {
   /** Players who got rid of all their cards, first out first. */
   finished: string[]
   /**
-   * The defender has given up, but the others may still add cards for them to pick up. The bout ends
-   * once nobody can or wants to, or when whoever keeps the time calls `endTake`.
+   * The defender has given up, but the others may still add cards. The bout ends once nobody can or
+   * wants to, or when whoever keeps the time calls `endTake`. A card added before then clears this:
+   * the defender faces something new, so they decide again.
    */
   taking?: true
+  /** Set once someone has put the two of trumps under the deck, and which card they took for it. */
+  swap?: { by: string; took: Card }
   last?: BoutResult
   /**
    * How many bouts in a row have only moved cards from hand to hand: the table was taken and nobody
@@ -82,10 +85,15 @@ export type Action =
   | { type: 'take'; bout: number }
   /** `ranks` is how many ranks the player could see; if a new one landed meanwhile, ask again. */
   | { type: 'done'; bout: number; ranks: number; defender: string }
+  /** Trades the two of trumps for the trump card under the deck. Fine at any time, so it names no bout. */
+  | { type: 'swap' }
 
 export class IllegalMove extends Error {}
 
 export const trumpOf = (game: Pick<Game, 'trumpCard'>): Suit => suitOf(game.trumpCard)
+
+/** The card that can be traded for the trump card under the deck, for as long as there is a deck. */
+export const swapCard = (game: Pick<Game, 'trumpCard'>): Card => `${trumpOf(game)}2`
 
 export function tableRanks(table: readonly TablePair[]): Set<number> {
   return new Set(table.flatMap((p) => (p.defence ? [p.attack, p.defence] : [p.attack])).map(rankOf))
@@ -164,8 +172,12 @@ function nextWithCards(game: Game, id: string): string {
 export function play(before: Game, id: string, action: Action): Game {
   const game = structuredClone(before)
   if (game.over) throw new IllegalMove('The game is over')
-  if (action.bout !== game.bout) throw new IllegalMove('That round just ended')
   const me = player(game, id)
+  if (action.type === 'swap') {
+    swapTrump(game, me)
+    return game
+  }
+  if (action.bout !== game.bout) throw new IllegalMove('That round just ended')
   const defender = player(game, game.defender)
   const trump = trumpOf(game)
   if (game.taking && id === game.defender) throw new IllegalMove('You are already taking the cards')
@@ -188,6 +200,8 @@ export function play(before: Game, id: string, action: Action): Game {
       game.table.push({ attack: action.card, by: id })
       if (newRank) reopen(game)
       me.done = false
+      // The defender gave up on a different table, so this one is theirs to decide on again.
+      delete game.taking
       break
     }
     case 'defend': {
@@ -259,6 +273,16 @@ export function endTake(before: Game): Game {
   const game = structuredClone(before)
   if (game.taking) endBout(game, 'taken')
   return game
+}
+
+function swapTrump(game: Game, me: Player): void {
+  const two = swapCard(game)
+  requireCard(me, two)
+  if (game.deck.length === 0) throw new IllegalMove('The trump card has already been drawn')
+  const took = game.trumpCard
+  me.hand = sortHand([...me.hand.filter((c) => c !== two), took], trumpOf(game))
+  game.trumpCard = game.deck[0] = two
+  game.swap = { by: me.id, took }
 }
 
 function requireCard(p: Player, card: Card): void {

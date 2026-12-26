@@ -3,7 +3,9 @@ import type { MeshPhysicalMaterial } from 'three'
 import { suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import type { GameView, Options } from '../engine/view'
-import type { ThemeId } from '../themes'
+import type { DeckId, ThemeId } from '../themes'
+import { BACKS } from './art'
+import type { BackId } from './art'
 import { FOV, TableCamera } from './camera'
 import { Lights, buildFurniture, clearFurniture } from './furniture'
 import { FACE_UP, Layout, MAX_FAN, spin } from './layout'
@@ -67,7 +69,8 @@ export class TableScene {
   private frontGeometry = cardFrontGeometry()
   private theme: ThemeId = 'classic'
   private setting: Setting = SETTINGS.classic
-  private bodies = new InstancedMesh(cardBodyGeometry(), backMaterial(this.setting.back), MAX_CARDS)
+  private back: BackId = this.setting.back
+  private bodies = new InstancedMesh(cardBodyGeometry(), backMaterial(BACKS[this.back]), MAX_CARDS)
   private cards = new Map<string, CardMesh>()
   private outlines: Mesh[] = []
   /** Table, floor and everything lying about; replaced whole when the theme changes. */
@@ -135,16 +138,23 @@ export class TableScene {
     this.lights.apply(this.setting)
   }
 
-  setTheme(theme: ThemeId): void {
+  setTheme(theme: ThemeId, deck: DeckId = 'match'): void {
+    this.setBack(deck === 'match' ? SETTINGS[theme].back : deck)
     if (theme === this.theme) return
     this.theme = theme
     this.setting = SETTINGS[theme]
     this.applyLight()
+    this.resize()
+  }
+
+  private setBack(back: BackId): void {
+    if (back === this.back) return
+    this.back = back
     const old = this.bodies.material as MeshPhysicalMaterial
-    this.bodies.material = backMaterial(this.setting.back)
+    this.bodies.material = backMaterial(BACKS[back])
     old.map?.dispose()
     old.dispose()
-    this.resize()
+    this.repaint()
   }
 
   /** Builds the table and its surroundings, unless they are already right. */
@@ -221,6 +231,7 @@ export class TableScene {
 
     const dealing = fresh && game.bout === 1 && game.table.length === 0 && !game.over
     if (before && !fresh && game.bout > before.bout) this.sweep(game, before)
+    if (before && !fresh && game.trumpCard !== before.trumpCard) this.handTrump(game, before)
     this.place(fresh && !dealing, dealing, before !== null && !fresh && game.bout > before.bout)
 
     if (game.over?.durak && !this.cap.visible) {
@@ -435,6 +446,18 @@ export class TableScene {
     })
   }
 
+  /** Someone traded for the trump card. It goes to their hand; `place` brings the two out of it. */
+  private handTrump(game: GameView, before: GameView): void {
+    const by = game.swap?.by
+    if (!by || by === this.me) return
+    const key = `gone:${before.trumpCard}`
+    this.rename(before.trumpCard, key)
+    const card = this.cards.get(key)
+    if (!card) return
+    this.send(card, this.originFor(by), 0)
+    card.leaving = true
+  }
+
   private originFor(id: string): Spot {
     if (id === this.me) return this.hand(['Spades2']).spots[0]!
     const count = this.game?.players.find((p) => p.id === id)?.cards ?? 1
@@ -453,7 +476,11 @@ export class TableScene {
     const deckTop = this.layout.deckSpot(Math.max(0, game.deck - 1))
 
     for (let i = 0; i < game.deck - 1; i++) want.set(`deck:${i}`, { face: null, spot: this.layout.deckSpot(i) })
-    if (game.deck > 0) want.set(game.trumpCard, { face: game.trumpCard, spot: this.layout.trumpSpot() })
+    if (game.deck > 0) {
+      // Only a card that was just traded in is ever missing here, and it comes from a hand.
+      const origin = game.swap && this.originFor(game.swap.by)
+      want.set(game.trumpCard, { face: game.trumpCard, spot: this.layout.trumpSpot(), ...(origin && { origin }) })
+    }
     for (let i = 0; i < game.discard; i++) want.set(`discard:${i}`, { face: null, spot: this.layout.discardSpot(i) })
 
     game.table.forEach((pair, i) => {
@@ -514,6 +541,10 @@ export class TableScene {
     for (const { attack, defence } of game.table) {
       for (const card of [attack, defence]) if (card) this.cards.get(card)?.front?.emissive.set('#000000')
     }
+    // The two may have come straight from your hand, where it could have been dimmed.
+    const trump = this.cards.get(game.trumpCard)?.front
+    trump?.color.set('#ffffff')
+    trump?.emissive.set('#000000')
     const pointed = this.selected ?? this.hovered
     const targets = (pointed && options.defences.get(pointed)) ?? []
     targets.forEach((target, i) => {

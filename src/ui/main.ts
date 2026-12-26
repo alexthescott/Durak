@@ -1,9 +1,9 @@
 import '@fontsource-variable/podkova'
 import './style.css'
-import { LEVELS, LEVEL_IDS, asLevel } from '../engine/bot'
+import { LEVELS, SPEEDS, asLevel, asSpeed } from '../engine/bot'
 import { cardName, rankShort, rankOf, suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
-import { MAX_PLAYERS, MIN_PLAYERS, tableRanks, unbeaten } from '../engine/game'
+import { MAX_PLAYERS, MIN_PLAYERS, swapCard, tableRanks, unbeaten } from '../engine/game'
 import { optionsFor } from '../engine/view'
 import type { TablePair } from '../engine/game'
 import type { GameView, Options } from '../engine/view'
@@ -11,8 +11,8 @@ import { CODE_LENGTH, cleanCode, isCode } from '../net/crypto'
 import { HostRoom } from '../net/host'
 import type { GuestRoom } from '../net/guest'
 import type { MemberView, Room } from '../net/protocol'
-import { THEMES, THEME_IDS, asTheme } from '../themes'
-import type { ThemeId } from '../themes'
+import { DECKS, THEMES, asDeck, asTheme } from '../themes'
+import type { DeckId, ThemeId } from '../themes'
 import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, resumeHost, wasSeated } from '../net/session'
 import { CARD_FONT, SUIT_PATHS } from './art'
 import { allowSound, canShare, isOn, keepAwake, nudge, setPref, share } from './device'
@@ -20,7 +20,7 @@ import type { Pref } from './device'
 import { h, render } from './dom'
 import { SETTINGS } from './settings'
 import { TableScene } from './table'
-import { bounceLine, boutLine, cardCount, playLines, statusLine, tableLines } from './text'
+import { bounceLine, boutLine, cardCount, playLines, statusLine, stoppedLine, swapLine, tableLines } from './text'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const ui = $('ui')
@@ -96,16 +96,17 @@ async function invite(code: string): Promise<void> {
 }
 const inviteLabel = (): string => (canShare() ? 'Share invite link' : 'Copy invite link')
 
-function applyTheme(theme: ThemeId): void {
+function applyTheme(theme: ThemeId, deck?: DeckId): void {
   document.documentElement.style.setProperty('--accent', SETTINGS[theme].accent)
   document.documentElement.style.setProperty('--shade', SETTINGS[theme].shade)
-  table.setTheme(theme)
+  table.setTheme(theme, deck)
 }
 
 /** A row of buttons, one of which is chosen. */
 function picker<T extends string>(
-  label: string, prefix: string, ids: readonly T[], chosen: T, choose: (id: T) => void, content: (id: T) => (Node | string)[],
+  label: string, prefix: string, names: Record<T, string>, chosen: T, choose: (id: T) => void,
 ): HTMLElement {
+  const ids = Object.keys(names) as T[]
   return h('div', { class: 'picker', role: 'group', 'aria-label': label },
     ...ids.map((id) =>
       h('button', {
@@ -119,24 +120,45 @@ function picker<T extends string>(
             document.getElementById(`${prefix}-${other}`)?.setAttribute('aria-pressed', String(other === id))
           }
         },
-      }, ...content(id)),
+      }, names[id]),
     ),
   )
 }
 
-/** The host's choice of table. Everyone in the room sees it change. */
-const themePicker = (host: HostRoom, prefix: string): HTMLElement =>
-  picker('Table', prefix, THEME_IDS, host.view.theme, (id) => {
-    localStorage.setItem('durak:theme', id)
-    host.setTheme(id)
-  }, (id) => [h('span', { class: `swatch ${id}` }), THEMES[id]])
+/** A drop-down list with its name above it. */
+function dropdown<T extends string>(label: string, id: string, names: Record<T, string>, chosen: T, choose: (id: T) => void): HTMLElement {
+  return h('label', { class: 'field' }, h('span', {}, label),
+    h('select', { id, onchange: (e: Event) => choose((e.target as HTMLSelectElement).value as T) },
+      ...(Object.keys(names) as T[]).map((key) => h('option', { value: key, selected: key === chosen }, names[key]))))
+}
+
+/** The host's choice of table and of card backs. Everyone in the room sees them change. */
+const lookPickers = (host: HostRoom, prefix = ''): HTMLElement =>
+  h('div', { class: 'looks' },
+    dropdown('Table', `${prefix}theme`, THEMES, host.view.theme, (id) => {
+      localStorage.setItem('durak:theme', id)
+      host.setTheme(id)
+    }),
+    dropdown('Cards', `${prefix}deck`, DECKS, host.view.deck, (id) => {
+      localStorage.setItem('durak:deck', id)
+      host.setDeck(id)
+    }))
 
 /** How well all the computer players play. */
-const levelPicker = (host: HostRoom, prefix: string): HTMLElement =>
-  picker('Computer players', prefix, LEVEL_IDS, host.level, (id) => {
-    localStorage.setItem('durak:level', id)
-    host.setLevel(id)
-  }, (id) => [LEVELS[id]])
+const levelPicker = (host: HostRoom, prefix = ''): HTMLElement =>
+  h('div', { class: 'levels' }, h('span', { class: 'hint' }, 'Computer level'),
+    picker('Computer level', `${prefix}level`, LEVELS, host.level, (id) => {
+      localStorage.setItem('durak:level', id)
+      host.setLevel(id)
+    }))
+
+/** How long all the computer players take over a move. */
+const speedPicker = (host: HostRoom, prefix = ''): HTMLElement =>
+  h('div', { class: 'levels' }, h('span', { class: 'hint' }, 'Computer speed'),
+    picker('Computer speed', `${prefix}speed`, SPEEDS, host.speed, (id) => {
+      localStorage.setItem('durak:speed', id)
+      host.setSpeed(id)
+    }))
 
 function toggle(pref: Pref, label: string): HTMLElement {
   return h('label', { class: 'switch' },
@@ -190,7 +212,12 @@ function showHome(message = ''): void {
   }
   const host = () => {
     const who = named()
-    if (who) void enter(() => hostRoom(who, asTheme(localStorage.getItem('durak:theme')), asLevel(localStorage.getItem('durak:level'))))
+    const last = (what: string) => localStorage.getItem(`durak:${what}`)
+    if (who) {
+      void enter(() => hostRoom(who, {
+        theme: asTheme(last('theme')), deck: asDeck(last('deck')), level: asLevel(last('level')), speed: asSpeed(last('speed')),
+      }))
+    }
   }
 
   const nameField = h('label', { class: 'field' }, h('span', {}, 'Your name'), name)
@@ -303,7 +330,7 @@ function update(): void {
   if (!view) return showSearching()
   // The game runs in the host's browser, and a phone that locks itself would stop it for everyone.
   keepAwake(room.isHost)
-  applyTheme(asTheme(view.theme))
+  applyTheme(asTheme(view.theme), asDeck(view.deck))
   if (room instanceof HostRoom && room.handingTo) return showHandingOver(room.handingTo)
   if (view.game) showGame(view.game)
   else showLobby()
@@ -396,8 +423,9 @@ function showLobby(): void {
           )),
         ...(host ? removedPeople(host) : []),
       ),
-      host?.hasBots && h('div', { class: 'levels' }, h('span', { class: 'hint' }, 'Computer players'), levelPicker(host, 'level')),
-      host && themePicker(host, 'theme'),
+      host?.hasBots && levelPicker(host),
+      host?.hasBots && speedPicker(host),
+      host && lookPickers(host),
       host
         ? h('div', { class: 'row' },
             members.length < MAX_PLAYERS && h('button', { id: 'bot', onclick: () => host.addBot() }, 'Add a computer player'),
@@ -457,6 +485,13 @@ function bounceTo(to: string): void {
   room!.act({ type: 'bounce', bout: now.game.bout, card, to })
 }
 
+/** Trades the two of trumps for the trump card under the deck. */
+function swapTrump(): void {
+  if (!currentOptions()?.options.canSwap) return
+  if (selected === swapCard(room!.view!.game!)) selected = null
+  room!.act({ type: 'swap' })
+}
+
 function showGame(game: GameView): void {
   const { me } = room!
   const options = optionsFor(game, me)
@@ -469,6 +504,7 @@ function showGame(game: GameView): void {
   const bounce = latestBounce(game)
   const news = bounce && bounce.attack !== lastBounce && bounceLine(bounce, me, nameOf)
   if (news) toast(news)
+  for (const line of [swapLine(lastGame, game, me, nameOf), stoppedLine(lastGame, game, me, nameOf)]) if (line) toast(line)
   lastBounce = bounce?.attack
 
   const opening = options.attacks.size > 0 && game.table.length === 0
@@ -483,7 +519,7 @@ function showGame(game: GameView): void {
   wasTaking = game.taking === true
   passByItself(options)
 
-  // The toast announces bounces and finished rounds.
+  // The toast announces bounces, trades, cards that stop someone taking, and finished rounds.
   // The screen is also redrawn when nothing was played, which must not cut the last play short.
   if (lastGame?.bout !== game.bout || JSON.stringify(lastGame.table) !== JSON.stringify(game.table)) {
     lastPlays = playLines(lastGame, game, me, nameOf)
@@ -529,7 +565,8 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
   const { bout } = game
   // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
   const ways = (selected && options.bounces.get(selected)) || []
-  return h('section', { class: ways.length > 0 ? 'controls bouncing' : 'controls' },
+  const canSwap = options.canSwap && ways.length === 0
+  return h('section', { class: ways.length > 0 || canSwap ? 'controls many' : 'controls' },
     h('p', { class: myMove ? 'status mine' : 'status' },
       game.taking && h('span', { id: 'clock', 'aria-hidden': 'true' }, takeSeconds()),
       statusLine(game, room!.me, options, selected, nameOf)),
@@ -544,6 +581,9 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
         class: options.attacks.size === 0 ? 'primary' : '',
         onclick: () => room!.act({ type: 'done', bout, ranks: tableRanks(game.table).size, defender: game.defender }),
       }, 'Done adding'),
+    canSwap &&
+      h('button', { id: 'swap', class: 'power', onclick: swapTrump, 'aria-label': `Swap your 2 for the ${cardName(game.trumpCard)}` },
+        `Swap 2 for ${rankShort(rankOf(game.trumpCard))}`),
   )
 }
 
@@ -665,10 +705,10 @@ function showMenu(): void {
   }
   openDialog(
     h('h2', {}, `Room ${room!.code}`),
-    host && h('h3', {}, 'Table'),
-    host && themePicker(host, 'menu-theme'),
-    host?.hasBots && h('h3', {}, 'Computer players'),
-    host?.hasBots && levelPicker(host, 'menu-level'),
+    host && !host.playing && lookPickers(host, 'menu-'),
+    host?.hasBots && !host.playing && levelPicker(host, 'menu-'),
+    host?.hasBots && speedPicker(host, 'menu-'),
+    host?.playing && h('p', { class: 'hint' }, `The table${host.hasBots ? ', cards and computer level' : ' and cards'} can be changed between games.`),
     host && others.length + host.removed.length > 0 && h('h3', {}, 'Players'),
     host && others.length + host.removed.length > 0 && h('ul', { class: 'people' },
       ...others.map((m) => h('li', {}, h('span', {}, m.name),
@@ -716,7 +756,8 @@ function showRules(): void {
     rule('Attack', 'The attacker plays a card against the player on their left. After that, anyone but the defender can add cards of any rank already on the table, up to the number of cards the defender holds.'),
     rule('Defend', 'Beat each card with a higher one of the same suit, or with any trump. A trump can only be beaten by a higher trump.'),
     rule('Bounce', 'If you haven’t beaten anything yet, you can add a card of the same rank to push the whole attack to the player on your left or right. They need enough cards to answer all of it, and they can bounce it on again. It counts as your attack, so if you would attack next, you are skipped. That only applies to the very next attack. Beating an attack that was bounced to the right doesn’t earn you the next one: the turn carries on to your left.'),
-    rule('End of the round', 'Beat everything and the cards are out of the game, and you attack next. If you can’t or won’t, take every card on the table and miss your turn to attack. When you take, the others get three seconds to add more cards of ranks on the table, unless they have all said they are done.'),
+    rule('End of the round', 'Beat everything and the cards are out of the game, and you attack next. If you can’t or won’t, take every card on the table and miss your turn to attack. When you take, the others get three seconds to add another card of a rank on the table, unless they have all said they are done. If someone does, the countdown stops and you choose again: defend after all, or take.'),
+    rule('Power up', 'If you hold the two of trumps, you can swap it for the face-up trump card under the deck. You can do this at any time, even when it isn’t your turn, until that card is drawn.'),
     rule('Drawing', 'Everyone then draws back up to six, attacker first and defender last. If the attack was bounced, the last to bounce it counts as the attacker. Once the deck is gone, play on until one player is left.'),
   )
 }

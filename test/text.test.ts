@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GameView } from '../src/engine/view'
-import { playLines, tableLines } from '../src/ui/text'
+import { playLines, stoppedLine, swapLine, tableLines } from '../src/ui/text'
 
 const nameOf = (id: string) => ({ a: 'Ann', b: 'Ben', c: 'Cat' })[id]!
 const view = (table: GameView['table'], bout = 1): GameView => ({
@@ -28,5 +28,20 @@ describe('the table in words', () => {
     expect(playLines(undefined, opened, 'a', nameOf)).toEqual([])
     expect(playLines(opened, beaten, 'b', nameOf)).toEqual(['Cat played the jack of spades'])
     expect(playLines(opened, view([...opened.table, { attack: 'Hearts5', by: 'b', bouncedTo: 'c' }]), 'a', nameOf)).toEqual([])
+  })
+  it('says who stopped someone from taking the cards', () => {
+    const taking: GameView = { ...opened, taking: true }
+    const added = view([...opened.table, { attack: 'Hearts5', by: 'c' }])
+    expect(stoppedLine(taking, added, 'b', nameOf)).toBe('Cat added a card, so you can defend after all')
+    expect(stoppedLine(taking, added, 'c', nameOf)).toBe('You added a card, so Ben decides again')
+    expect(stoppedLine(opened, added, 'a', nameOf)).toBeNull()
+    expect(stoppedLine(taking, view([], 2), 'a', nameOf)).toBeNull()
+  })
+  it('says who swapped the two of trumps', () => {
+    const before: GameView = { ...opened, trumpCard: 'Hearts13' }
+    const after: GameView = { ...opened, swap: { by: 'c', took: 'Hearts13' } }
+    expect(swapLine(before, after, 'a', nameOf)).toBe('Cat swapped the 2 of hearts for the king of hearts')
+    expect(swapLine(before, after, 'c', nameOf)).toBeNull()
+    expect(swapLine(after, after, 'a', nameOf)).toBeNull()
   })
 })

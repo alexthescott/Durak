@@ -2,8 +2,7 @@
 import { Color, MeshPhysicalMaterial, MeshStandardMaterial, Vector2 } from 'three'
 import type { Material, Object3D } from 'three'
 import type { ThemeId } from '../themes'
-import type { BackColors } from './art'
-import { CLASSIC_BACK } from './art'
+import type { BackId } from './art'
 import * as props from './props'
 import { blanketEdge } from './meadow'
 import { carpet, felt, gingham, grass, marble, normalMap, planks, smudges, weave } from './surfaces'
@@ -34,7 +33,8 @@ export interface Setting {
   haze: number
   /** Strength of the reflected surroundings. */
   reflections: number
-  back: BackColors
+  /** The card backs that go with it, unless the host picks others. */
+  back: BackId
   /** Whether anything here is bright enough to bloom. */
   glow: boolean
   /** Placed beside the deck and beside the discard pile, where nothing is ever dealt. */
@@ -126,7 +126,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     exposure: 1.25,
     haze: 0.012,
     reflections: 0.22,
-    back: CLASSIC_BACK,
+    back: 'violet',
     glow: false,
     props: () => [
       placed(props.chips([[0, 9, 0, 0], [1, 6, -0.42, 0.52], [2, 4, 0.3, 0.62]]), -5.65, 0.95),
@@ -153,7 +153,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     exposure: 1.3,
     haze: 0.018,
     reflections: 0.34,
-    back: { ground: '#7a1420', pattern: '#931e2b', line: '#f0b95c', medal: '#7a1420', cap: '#f6d08c', side: '#e0a040' },
+    back: 'crimson',
     glow: true,
     props: () => [placed(props.beer(), -5.6, 1.2, 0.95, 2.5), placed(props.pretzels(), -5.1, 2.65, 0.95), placed(props.peanuts(), 5.75, 1.6, 1), placed(props.beer(), 5.95, 0, 0.88, 0.4)],
     accent: '#ffc873',
@@ -180,7 +180,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     exposure: 1,
     haze: 0.012,
     reflections: 0.3,
-    back: { ground: '#1f77b8', pattern: '#2f8acb', line: '#fdf6dc', medal: '#1f77b8', cap: '#ffe58a', side: '#f7c93e' },
+    back: 'sky',
     glow: false,
     props: () => [
       placed(props.watermelon(), 5.75, 1.35, 0.78, -0.25),
@@ -208,7 +208,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     exposure: 1,
     haze: 0.014,
     reflections: 0.26,
-    back: { ground: '#f4f2ec', pattern: '#dfe6f5', line: '#2448a8', medal: '#f4f2ec', cap: '#2448a8', side: '#6d8ad6' },
+    back: 'porcelain',
     glow: false,
     props: () => [placed(props.tea(), -5.55, 1.3, 0.88, 2.6), placed(props.sushki(), 5.75, 1.6, 0.95), placed(props.tea(), 6.1, -0.05, 0.8, 0.5)],
     accent: '#cfe0ff',
@@ -235,7 +235,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     exposure: 1.1,
     haze: 0.016,
     reflections: 0.4,
-    back: { ground: '#15131a', pattern: '#221e2b', line: '#dba545', medal: '#15131a', cap: '#e7bd66', side: '#b07f2c' },
+    back: 'midnight',
     glow: true,
     props: () => [placed(props.candelabra(), -5.65, 1.25, 1.05, 0.5), placed(props.wine(), 6, 0.35, 1), placed(props.coins(), 5.3, 2.05, 0.85, 1.9)],
     accent: '#f0cd85',

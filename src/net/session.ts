@@ -6,8 +6,7 @@ import { GuestRoom } from './guest'
 import { HostRoom, newRoom } from './host'
 import type { SavedRoom } from './host'
 import { MqttRelay } from './relay'
-import type { Level } from '../engine/bot'
-import type { ThemeId } from '../themes'
+import type { RoomSettings } from './protocol'
 
 const KEEP_FOR = 2 * 24 * 60 * 60 * 1000
 const hostKey = (code: string) => `durak:host:${code}`
@@ -94,10 +93,10 @@ async function openHost(saved: SavedRoom, relay?: Relay): Promise<HostRoom> {
 /** Everyone this browser has been as a guest in a room: one for each tab. */
 const seatsIn = (code: string): SavedIdentity[] => read<SavedIdentity[]>(guestKey(code)) ?? []
 
-export async function hostRoom(name: string, theme: ThemeId, level: Level): Promise<HostRoom> {
+export async function hostRoom(name: string, settings: RoomSettings): Promise<HostRoom> {
   const code = newCode()
   await claim(hostKey(code), false)
-  return openHost(newRoom(code, await newIdentity(), name, theme, level))
+  return openHost(newRoom(code, await newIdentity(), name, settings))
 }
 
 /** Reopens a room this browser was hosting, unless another tab still is. */

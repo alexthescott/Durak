@@ -1,6 +1,6 @@
 import { beats, rankOf, suitOf } from './cards'
 import type { Card, Suit } from './cards'
-import { bounceTargets, roomForAttacks, tableRanks, unbeaten } from './game'
+import { bounceTargets, roomForAttacks, swapCard, tableRanks, unbeaten } from './game'
 import type { BoutResult, Game, TablePair } from './game'
 
 export interface PlayerView {
@@ -22,6 +22,8 @@ export interface GameView {
   finished: string[]
   /** The defender is picking up the table, and the others have a moment to add to it. */
   taking?: true
+  /** Who traded the two of trumps for the trump card, and the card they took. Everyone saw it. */
+  swap?: { by: string; took: Card }
   last?: BoutResult
   /** Bouts in a row that only moved cards from hand to hand. */
   takes?: number
@@ -42,6 +44,7 @@ export function viewFor(game: Game, id: string): GameView {
     table: game.table,
     finished: game.finished,
     ...(game.taking && { taking: game.taking }),
+    ...(game.swap && { swap: game.swap }),
     ...(game.last && { last: game.last }),
     ...(game.takes && { takes: game.takes }),
     ...(game.over && { over: game.over }),
@@ -67,16 +70,19 @@ export interface Options {
   bounces: Map<Card, string[]>
   canTake: boolean
   canDone: boolean
+  /** Holds the two of trumps while the trump card is still under the deck. */
+  canSwap: boolean
 }
 
 /** Everything `id` may legally do, worked out from their view alone. */
 export function optionsFor(view: GameView, id: string): Options {
   const out: Options = {
-    role: 'watch', attacks: new Set(), defences: new Map(), bounces: new Map(), canTake: false, canDone: false,
+    role: 'watch', attacks: new Set(), defences: new Map(), bounces: new Map(), canTake: false, canDone: false, canSwap: false,
   }
   const me = view.players.find((p) => p.id === id)
   if (!me || view.over || view.hand.length === 0) return out
   const open = unbeaten(view.table)
+  out.canSwap = view.deck > 0 && view.hand.includes(swapCard(view))
 
   if (id === view.defender) {
     out.role = 'defend'

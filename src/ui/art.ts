@@ -2,6 +2,7 @@
 import { CanvasTexture, SRGBColorSpace } from 'three'
 import { rankOf, rankShort, suitOf } from '../engine/cards'
 import type { Card, Suit } from '../engine/cards'
+import type { DeckId } from '../themes'
 
 export const CARD_FONT = '"Podkova Variable", Georgia, serif'
 export const COLORS = {
@@ -211,13 +212,13 @@ export interface BackColors {
   cap: string
   side: string
 }
-export const CLASSIC_BACK: BackColors = {
-  ground: COLORS.periwinkle,
-  pattern: '#5553ee',
-  line: COLORS.lavender,
-  medal: COLORS.periwinkle,
-  cap: COLORS.lavender,
-  side: '#a9a7ff',
+export type BackId = Exclude<DeckId, 'match'>
+export const BACKS: Record<BackId, BackColors> = {
+  violet: { ground: COLORS.periwinkle, pattern: '#5553ee', line: COLORS.lavender, medal: COLORS.periwinkle, cap: COLORS.lavender, side: '#a9a7ff' },
+  crimson: { ground: '#7a1420', pattern: '#931e2b', line: '#f0b95c', medal: '#7a1420', cap: '#f6d08c', side: '#e0a040' },
+  sky: { ground: '#1f77b8', pattern: '#2f8acb', line: '#fdf6dc', medal: '#1f77b8', cap: '#ffe58a', side: '#f7c93e' },
+  porcelain: { ground: '#f4f2ec', pattern: '#dfe6f5', line: '#2448a8', medal: '#f4f2ec', cap: '#2448a8', side: '#6d8ad6' },
+  midnight: { ground: '#15131a', pattern: '#221e2b', line: '#dba545', medal: '#15131a', cap: '#e7bd66', side: '#b07f2c' },
 }
 
 export function backTexture(colors: BackColors): CanvasTexture {

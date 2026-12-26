@@ -1,10 +1,10 @@
 import { fingerprint, open, seal, sharedKey } from './crypto'
 import type { Identity, RoomSecret } from './crypto'
 import type { Relay } from './relay'
-import type { Level } from '../engine/bot'
+import type { Level, Speed } from '../engine/bot'
 import type { Action, Game } from '../engine/game'
 import type { GameView } from '../engine/view'
-import type { ThemeId } from '../themes'
+import type { DeckId, ThemeId } from '../themes'
 
 export interface MemberView {
   id: string
@@ -26,6 +26,8 @@ export interface RoomView {
   members: MemberView[]
   /** The host's choice of table, shared by everyone. */
   theme: ThemeId
+  /** The host's choice of card backs. */
+  deck: DeckId
   game?: GameView
   /**
    * Milliseconds left to add cards to a table that is being taken, when this was sent. Not a time of
@@ -88,12 +90,19 @@ export interface Notice {
   box: string
 }
 
-/** Everything a room is, apart from who hosts it. */
-export interface RoomState {
-  members: Member[]
+/** What the host chooses for the room. */
+export interface RoomSettings {
   theme: ThemeId
-  /** How well the computer players play. Missing in rooms saved before it could be chosen. */
-  level?: Level
+  deck: DeckId
+  /** How well the computer players play. */
+  level: Level
+  /** How long they take over each move. */
+  speed: Speed
+}
+
+/** Everything a room is, apart from who hosts it. Settings are missing in rooms saved before they existed. */
+export interface RoomState extends Partial<RoomSettings> {
+  members: Member[]
   game?: Game
   /** Name of whoever lost the game just finished. */
   durak?: string

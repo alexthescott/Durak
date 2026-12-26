@@ -85,11 +85,26 @@ try {
   await alex.waitForSelector('.people li:nth-child(3)')
   log(`room ${code}: joined by link and by typed code`)
 
-  await alex.click('#theme-picnic')
+  await alex.selectOption('#theme', 'picnic')
+  await alex.selectOption('#deck', 'crimson')
   for (const p of [sam, kim]) {
     await p.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#ffe07a')
   }
   log('the host set the table and the guests see it')
+
+  // Someone joining redraws the lobby, which would close a list the host has open if it were replaced.
+  await alex.focus('#theme')
+  await alex.evaluate(() => { window.list = document.querySelector('#theme') })
+  const lee = await person('Lee')
+  await lee.goto(`${url}#${code}`)
+  await lee.fill('#name', 'Lee')
+  await lee.click('text=Join the game')
+  await alex.waitForSelector('.people li:nth-child(4)')
+  assert.ok(await alex.evaluate(() => window.list.isConnected && document.activeElement === window.list), 'the list was replaced')
+  await alex.click('.people li:nth-child(4) button')
+  await lee.waitForSelector('text=The host removed you')
+  await alex.waitForSelector('.people li.away')
+  log('a drop-down list stays open while others come and go')
 
   await alex.click('#start')
   const everyone = [alex, sam, kim]
@@ -97,6 +112,10 @@ try {
   const hands = await Promise.all(everyone.map(cardsOf))
   assert.equal(new Set(hands.flat()).size, 18, 'hands overlap')
   log('dealt six different cards to each')
+
+  await alex.click('#menu')
+  assert.equal(await alex.locator('dialog select, [id^=menu-level]').count(), 0, 'the look or the level can change during a game')
+  await alex.click('dialog > button')
 
   // Whoever opens does it with a real pointer on the 3D card.
   let opener
@@ -191,7 +210,7 @@ try {
   await alex.click('[id^=heir]')
   await alex.waitForSelector('text=Sam hosts room')
   await sam.click('#menu')
-  await sam.waitForSelector('#menu-theme-bar')
+  await sam.waitForSelector('dialog >> text=Close the room')
   await sam.click('dialog > button')
   log('the host left and a guest took over')
 

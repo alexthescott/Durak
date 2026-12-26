@@ -233,6 +233,67 @@ describe('rooms', () => {
     expect((await makeHost(old)).host.level).toBe('medium')
   })
 
+  it('shows everyone the card backs the host picked, and fixes the look and the level during a game', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await settle()
+    expect(a.guest.view!.deck).toBe('match')
+    host.setDeck('crimson')
+    host.start()
+    host.setTheme('bar')
+    host.setDeck('sky')
+    host.setLevel('hard')
+    host.setSpeed('slow')
+    await settle()
+    expect(a.guest.view).toMatchObject({ theme: 'classic', deck: 'crimson' })
+    const again = (await makeHost(saved!)).host
+    expect([again.level, again.speed, again.view.deck]).toEqual(['medium', 'slow', 'crimson'])
+    const inner = again as unknown as { room: SavedRoom }
+    inner.room.game!.over = { durak: null }
+    again.setTheme('bar')
+    expect(again.view.theme).toBe('bar')
+  })
+
+  it.each([['fast', 1], ['medium', 3], ['slow', 5]] as const)('has %s computers move after about %i seconds', async (speed, seconds) => {
+    const { host } = await makeHost()
+    host.addBot()
+    host.setSpeed(speed)
+    host.start()
+    const { game } = (host as unknown as { room: SavedRoom }).room
+    Object.assign(game!, { attacker: host.me, defender: host.view.members[1]!.id })
+    host.act({ type: 'attack', bout: 1, card: host.view.game!.hand[0]!, defender: game!.players[1]!.id })
+    const before = JSON.stringify(host.view.game)
+    for (let i = 1; i < seconds; i++) {
+      clock += 1000
+      host.tick()
+      expect(JSON.stringify(host.view.game)).toBe(before)
+    }
+    clock += 1000
+    host.tick()
+    expect(JSON.stringify(host.view.game)).not.toBe(before)
+  })
+
+  it('lets even slow computers add a card while someone is taking', async () => {
+    const { host } = await makeHost()
+    host.addBot()
+    host.setLevel('hard')
+    host.setSpeed('slow')
+    host.start()
+    const bot = host.view.members[1]!.id
+    const inner = host as unknown as { room: SavedRoom }
+    inner.room.game = {
+      ...inner.room.game!, deck: [], trumpCard: 'Hearts2', attacker: bot, defender: host.me, table: [{ attack: 'Clubs9', by: bot }],
+      players: [{ id: host.me, hand: ['Clubs3', 'Clubs4', 'Clubs10'], done: false }, { id: bot, hand: ['Spades9', 'Spades3'], done: false }],
+    }
+    host.act({ type: 'take', bout: 1 })
+    for (let i = 0; i < 3; i++) {
+      clock += 1000
+      host.tick()
+    }
+    expect(host.view.game).toMatchObject({ bout: 1, table: [{ attack: 'Clubs9' }, { attack: 'Spades9' }] })
+    expect([host.view.game!.taking, host.takeEnds]).toEqual([undefined, undefined])
+  })
+
   it('lets a guest reload back into the same hand', async () => {
     const { host } = await makeHost()
     const id = await newIdentity()
@@ -299,6 +360,7 @@ describe('rooms', () => {
     for (let i = 0; i < 3000 && !host.view.game!.over; i++) {
       const move = botMove(host.view.game!, host.me)
       if (move) host.act(move)
+      clock += 3000
       host.tick()
     }
     expect(host.view.game!.over).toBeDefined()
@@ -416,6 +478,7 @@ describe('rooms', () => {
       const move = botMove(host.view.game!, host.me)
       if (move) host.act(move)
       const before = host.view.game!
+      clock += 3000
       host.tick()
       const after = host.view.game!
       if (after.bout !== before.bout) continue
@@ -451,7 +514,7 @@ describe('rooms', () => {
     expect(host.view.durak).toBeUndefined()
   })
 
-  it('counts down for everyone when a defender takes, and lets a tie go to the attacker', async () => {
+  it('counts down for everyone when a defender takes, and starts over if a card is added', async () => {
     const { host } = await makeHost()
     const a = await makeGuest('Ann')
     const b = await makeGuest('Bob')
@@ -476,21 +539,31 @@ describe('rooms', () => {
       expect(r.takeEnds).toBe(start + TAKE_COUNTDOWN)
     }
 
-    // Adding a card doesn't buy more time.
+    // Another card stops the clock, however long the defender then thinks about it.
     clock = start + 2000
     b.guest.act({ type: 'attack', bout: 1, card: 'Spades9', defender: a.guest.me })
     await settle()
     expect(a.guest.view!.game!.table).toHaveLength(2)
-    expect(a.guest.takeEnds).toBe(start + TAKE_COUNTDOWN)
+    clock += 20_000
+    host.tick()
+    await settle()
+    for (const r of [host, a.guest, b.guest]) expect([r.takeEnds, r.view!.game!.taking]).toEqual([undefined, undefined])
 
-    // Played as time ran out, and a moment on the way.
-    clock = start + TAKE_COUNTDOWN + TAKE_GRACE - 1
+    // Taking again gives everyone the full time again. This card was played as it ran out, and was a moment on the way.
+    const again = clock
+    a.guest.act({ type: 'take', bout: 1 })
+    await settle()
+    expect(b.guest.takeEnds).toBe(again + TAKE_COUNTDOWN)
+    clock = again + TAKE_COUNTDOWN + TAKE_GRACE - 1
     host.tick()
     b.guest.act({ type: 'attack', bout: 1, card: 'Diamonds9', defender: a.guest.me })
     await settle()
     expect(host.view.game!.table).toHaveLength(3)
 
-    clock++
+    const last = clock
+    a.guest.act({ type: 'take', bout: 1 })
+    await settle()
+    clock = last + TAKE_COUNTDOWN + TAKE_GRACE
     host.tick()
     await settle()
     expect(a.guest.view!.game!.last).toMatchObject({ kind: 'taken', cards: ['Clubs9', 'Spades9', 'Diamonds9'] })
@@ -559,6 +632,8 @@ describe('handing the room over', () => {
     host.addBot()
     const bot = host.view.members.at(-1)!.name
     host.setTheme('bar')
+    host.setDeck('midnight')
+    host.setSpeed('fast')
     host.start()
     await settle()
     const hands = [b, c].map((g) => g.guest.view!.game!.hand)
@@ -573,7 +648,7 @@ describe('handing the room over', () => {
     expect(next.view.game!.hand).toEqual(hands[0])
     expect(c.guest.status).toBe('joined')
     expect(c.guest.view!.game!.hand).toEqual(hands[1])
-    expect(c.guest.view!.theme).toBe('bar')
+    expect([c.guest.view!.theme, c.guest.view!.deck, next.speed]).toEqual(['bar', 'midnight', 'fast'])
     expect(c.guest.view!.members.map((m) => [m.name, m.host, m.bot, m.online])).toEqual([
       ['Alex', false, true, true], ['Ben', true, false, true], ['Cat', false, false, true], [bot, false, true, true],
     ])

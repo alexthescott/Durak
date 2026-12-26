@@ -11,6 +11,12 @@ export type Level = keyof typeof LEVELS
 export const LEVEL_IDS = Object.keys(LEVELS) as Level[]
 export const asLevel = (value: unknown): Level => LEVEL_IDS.find((id) => id === value) ?? 'medium'
 
+/** How long the computer thinks before each move. */
+export const SPEEDS = { fast: 'Fast', medium: 'Medium', slow: 'Slow' } as const
+export type Speed = keyof typeof SPEEDS
+export const SPEED_IDS = Object.keys(SPEEDS) as Speed[]
+export const asSpeed = (value: unknown): Speed => SPEED_IDS.find((id) => id === value) ?? 'medium'
+
 /**
  * Computers have fixed habits, so near the end they can hand the same cards round in circles. After
  * this many bouts in a row that only moved cards between hands, they start to vary their play.
@@ -46,6 +52,7 @@ export function legalMoves(view: GameView, options: Options): Action[] {
   for (const [card, seats] of options.bounces) for (const to of seats) out.push({ type: 'bounce', bout, card, to })
   if (options.canTake) out.push({ type: 'take', bout })
   if (options.canDone) out.push({ type: 'done', bout, ranks: tableRanks(view.table).size, defender })
+  if (options.canSwap) out.push({ type: 'swap' })
   return out
 }
 
@@ -57,6 +64,8 @@ export function legalMoves(view: GameView, options: Options): Action[] {
 function bestMove(view: GameView, id: string): Action | null {
   const options = optionsFor(view, id)
   const { bout } = view
+  // Every other trump is better than the two. Adding a card to a table being taken can't wait, though.
+  if (options.canSwap && !view.taking) return { type: 'swap' }
   const trump = trumpOf(view)
   const cheapest = (cards: Iterable<Card>): Card | undefined =>
     [...cards].sort((a, b) => strength(a, trump) - strength(b, trump))[0]

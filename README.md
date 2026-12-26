@@ -6,7 +6,7 @@ Play Durak online with two to six people, each on their own computer or phone. O
 
 ![The Mansion table](docs/mansion.jpg)
 
-The host picks the table: Classic, Bar, Picnic, Dining room or Mansion.
+The host picks the table: Classic, Bar, Picnic, Dining room or Mansion. The card backs go with the table, or can be picked separately: Violet, Crimson, Sky blue, Porcelain, or Black and gold.
 
 ![The Classic, Bar, Picnic and Dining room tables](docs/themes.jpg)
 
@@ -14,9 +14,11 @@ The host picks the table: Classic, Bar, Picnic, Dining room or Mansion.
 
 1. Enter your name and choose **Host a game**.
 2. Choose **Copy invite link** and send it, or read out the six-character room code.
-3. Pick a table, fill empty seats with computer players if you like, and choose **Deal**.
+3. Pick a table and cards, fill empty seats with computer players if you like, and choose **Deal**.
 
-Computer players get a name at random from a list of a thousand, and come in four levels: Beginner, Easy, Medium and Hard. The lower the level, the more often they slip up by wasting a trump, missing a chance to add a card, or taking cards they could have beaten. The host picks one level for all of them, in the lobby or from the menu during a game.
+Computer players get a name at random from a list of a thousand, and come in four levels: Beginner, Easy, Medium and Hard. The lower the level, the more often they slip up by wasting a trump, missing a chance to add a card, or taking cards they could have beaten. The host picks one level for all of them. They also play at one of three speeds, thinking for about 1, 3 or 5 seconds before each move: Fast, Medium (the default) or Slow.
+
+The table, the cards and the level are fixed once a game starts, and can be changed again when it is over. The speed can be changed from the menu at any time.
 
 Click a card to play it. Drag the table to look around. Your seat survives a reload. The menu has two switches just for you: a sound when it is your turn, and passing by itself when you have nothing to add.
 
@@ -46,13 +48,16 @@ Instead of defending, a player can bounce the attack to the player on their left
 - Beating an attack that was bounced to the right does not earn the next attack, because the turn has already gone past that player. It carries on to their left instead, and the bouncer is skipped as below. With three players, if you are attacked from the right and bounce it back, the player on your left attacks next, whether or not the attack is beaten. When only two players hold cards there is no left or right, and beating the attack earns the next one as usual.
 - Bouncing counts as an attack. If it would be the bouncer's turn to attack right after the bounced attack ends, they are skipped and the player on their left attacks instead. They can still contribute. The penalty ends there: if someone else was due to attack next anyway, the bouncer loses nothing and attacks as usual when their turn comes. Bouncing several times still costs only one turn, and so does bouncing and then picking up the table.
 
+### Power up
+A player holding the 2 of the *Uber Suit* can swap it for the face-up trump card under the deck. This is allowed at any time, on anyone's turn, even while defending or picking up, until that card has been drawn. The 2 takes its place and is drawn last.
+
 ### Contributing
 Any non-defending player can contribute to an attack by playing any card with the same value of cards played on the table. This is to say if a 2 and a 5 have been played, any non-defending player can play their 2's or 5's. Contributers cannot play more cards than the defending player has available in their hand. Any contributed attack must be defended.
 
 ### End of turn
 If the defender is able to defend every card they are attacked with, the table is cleared and sent to a discard pile. If the defender is not able to defend the table, they must pick up the table, forfiting their next attack.
 
-Giving up quickly is not a way to avoid extra cards. When a defender takes, a 3 second countdown starts for the whole table, and anyone who can still contribute may keep adding cards for the defender to pick up. Cards added do not restart the countdown, and a card played right as it ends still counts: a tie goes to the attacker. The usual limit applies, so the defender never faces more cards than they hold. The countdown is cut short once everyone has said they are done adding or the limit is reached. The defender cannot change their mind once it has started.
+Giving up quickly is not a way to avoid extra cards. When a defender takes, a 3 second countdown starts for the whole table, and anyone who can still contribute may add another card. That stops the countdown, and the defender decides again: they can try to defend after all, or take, which starts a new countdown. A card played right as the countdown ends still counts: a tie goes to the attacker. The usual limit applies, so the defender never faces more cards than they hold. The countdown is cut short once everyone has said they are done adding or the limit is reached. While it runs and no card is added, the defender cannot change their mind.
 
 Each player must have at least 6 cards at the end of an attack. The attacker picks up cards from the deck first, continuing counterclockwise until every player has enough cards, with the defender last. If the attack was bounced, the last player to bounce it counts as the attacker.
 

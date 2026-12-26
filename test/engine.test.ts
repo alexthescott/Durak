@@ -164,19 +164,24 @@ describe('taking', () => {
       attack('Clubs5'),
     )
 
-  it('leaves the others time to add cards, which the defender takes too', () => {
+  it('leaves the others time to add a card, after which the defender decides again', () => {
     let g = play(start(), 'b', take())
     expect([g.taking, g.bout, g.table.length]).toEqual([true, 1, 1])
-    g = play(play(g, 'c', attack('Spades5')), 'a', attack('Diamonds5'))
-    expect(g.taking).toBe(true)
-    g = endTake(g)
+    g = play(g, 'c', attack('Spades5'))
+    expect([g.taking, g.bout, seenBy(g, 'b').canTake]).toEqual([undefined, 1, true])
+    expect(endTake(g)).toEqual(g)
+    // They can try a defence after all.
+    expect(play(g, 'b', defend('Clubs9', 'Clubs5')).table[0]!.defence).toBe('Clubs9')
+    g = play(play(g, 'b', take()), 'a', attack('Diamonds5'))
+    expect(g.taking).toBeUndefined()
+    g = endTake(play(g, 'b', take()))
     expect(g.last).toMatchObject({ kind: 'taken', defender: 'b', cards: ['Clubs5', 'Spades5', 'Diamonds5'] })
     expect(g.taking).toBeUndefined()
     expect(hand(g, 'b')).toHaveLength(7)
     expect([g.attacker, g.defender, g.bout]).toEqual(['c', 'a', 2])
   })
 
-  it('cannot be taken back, and leaves the defender nothing to do', () => {
+  it('cannot be taken back while no card is added, and leaves the defender nothing to do', () => {
     const g = play(start(), 'b', take())
     const { canTake, defences, bounces } = seenBy(g, 'b')
     expect([canTake, defences.size, bounces.size]).toEqual([false, 0, 0])
@@ -199,12 +204,53 @@ describe('taking', () => {
   it('ends once the defender could not face any more cards', () => {
     const g = play(setup([['Clubs5', 'Diamonds5', 'Hearts5'], ['Clubs9', 'Clubs10'], ['Spades5', 'Spades6']]), 'a', attack('Clubs5'))
     const full = play(play(g, 'b', take()), 'c', attack('Spades5'))
-    expect(full.last!.cards).toEqual(['Clubs5', 'Spades5'])
+    // Even the last card there is room for is theirs to answer.
+    expect([full.taking, full.bout]).toEqual([undefined, 1])
+    expect(play(full, 'b', take()).last!.cards).toEqual(['Clubs5', 'Spades5'])
     expect(play(play(g, 'c', attack('Spades5')), 'b', take()).bout).toBe(2)
   })
 
   it('does not end a round nobody is taking', () => {
     expect(endTake(start())).toEqual(start())
+  })
+})
+
+describe('swapping the two of trumps', () => {
+  const start = (deck: Card[] = ['Hearts13', 'Spades2']): Game => ({
+    ...setup([['Clubs5', 'Clubs6'], ['Clubs9', 'Clubs10'], ['Hearts2', 'Hearts14', 'Spades6']], deck),
+    trumpCard: 'Hearts13',
+  })
+
+  it('trades it for the trump card, which stays at the bottom of the deck', () => {
+    const g = play(start(), 'c', { type: 'swap' })
+    expect(hand(g, 'c')).toEqual(['Spades6', 'Hearts13', 'Hearts14'])
+    expect([g.trumpCard, g.deck, g.swap]).toEqual(['Hearts2', ['Hearts2', 'Spades2'], { by: 'c', took: 'Hearts13' }])
+    expect(viewFor(g, 'a').swap).toEqual({ by: 'c', took: 'Hearts13' })
+    expect(seenBy(g, 'c').canSwap).toBe(false)
+  })
+
+  it('works at any time: before the attack, while defending and while taking', () => {
+    const defending = { ...start(), attacker: 'b', defender: 'c' }
+    const attacked = play(defending, 'b', attack('Clubs9', 1, 'c'))
+    const taking = play(attacked, 'c', take())
+    for (const g of [start(), defending, attacked, taking]) {
+      expect(seenBy(g, 'c').canSwap).toBe(true)
+      const after = play(g, 'c', { type: 'swap' })
+      expect([after.trumpCard, after.taking, after.table, after.bout]).toEqual(['Hearts2', g.taking, g.table, g.bout])
+    }
+  })
+
+  it('needs the two, and a trump card that nobody has drawn', () => {
+    expect(seenBy(start(), 'a').canSwap).toBe(false)
+    expect(() => play(start(), 'a', { type: 'swap' })).toThrow('do not have that card')
+    expect(seenBy(start([]), 'c').canSwap).toBe(false)
+    expect(() => play(start([]), 'c', { type: 'swap' })).toThrow('already been drawn')
+    expect(seenBy(start(['Hearts13']), 'c').canSwap).toBe(true)
+  })
+
+  it('is something the computer always does', () => {
+    expect(botMove(viewFor(start(), 'c'), 'c')).toEqual({ type: 'swap' })
+    expect(botMove(viewFor(start(), 'b'), 'b')).toBeNull()
   })
 })
 

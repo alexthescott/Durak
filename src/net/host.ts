@@ -1,15 +1,15 @@
-import { asLevel, botMove } from '../engine/bot'
-import type { Level } from '../engine/bot'
+import { asLevel, asSpeed, botMove } from '../engine/bot'
+import type { Level, Speed } from '../engine/bot'
 import { cryptoRandomInt } from '../engine/cards'
 import { IllegalMove, MAX_PLAYERS, MIN_PLAYERS, endTake, newGame, play } from '../engine/game'
 import type { Action } from '../engine/game'
 import { viewFor, waitingOn } from '../engine/view'
-import { asTheme } from '../themes'
-import type { ThemeId } from '../themes'
+import { asDeck, asTheme } from '../themes'
+import type { DeckId, ThemeId } from '../themes'
 import type { Identity, RoomSecret, SavedIdentity } from './crypto'
 import { botName } from './names'
 import { Channel, cleanName, guestTopic, hostTopic } from './protocol'
-import type { GuestMessage, HandedRoom, HostMessage, Member, Received, Room, RoomState, RoomStatus, RoomView } from './protocol'
+import type { GuestMessage, HandedRoom, HostMessage, Member, Received, Room, RoomSettings, RoomState, RoomStatus, RoomView } from './protocol'
 import type { Relay } from './relay'
 
 /** Enough to pick the room up again after the host reloads the page. */
@@ -27,16 +27,23 @@ export interface SavedRoom extends RoomState {
 const OFFLINE_AFTER = 14_000
 /** How long the game waits for someone who is connected before the host is offered a stand-in. */
 export const STALLED_AFTER = 30_000
-/** How long everyone gets to add cards once a defender decides to take the table. */
+/** How long everyone gets to add a card once a defender decides to take the table. */
 export const TAKE_COUNTDOWN = 3_000
 /** A card played as the countdown ends still has to travel here, and a tie goes to the attacker. */
 export const TAKE_GRACE = 500
+/**
+ * How long the game has to stand still before a computer moves. They move on the tick, once a
+ * second, so with people it comes to about 1, 3 and 5 seconds.
+ */
+const THINKING: Record<Speed, number> = { fast: 500, medium: 2_500, slow: 4_500 }
+/** While someone takes the table, everyone has to be quick, or slow computers could never add a card. */
+const THINKING_QUICKLY = 1_500
 /** How long a guest gets to say they can take the room over. */
 const OFFER_LASTS = 8_000
 
-export function newRoom(code: string, identity: SavedIdentity, name: string, theme: ThemeId = 'classic', level: Level = asLevel(null)): SavedRoom {
+export function newRoom(code: string, identity: SavedIdentity, name: string, settings: Partial<RoomSettings> = {}): SavedRoom {
   const host = { id: identity.id, name: cleanName(name) || 'Host', pub: identity.pub, bot: false, losses: 0, acked: 0 }
-  return { code, identity, members: [host], theme, level, rev: 0 }
+  return { code, identity, members: [host], ...settings, rev: 0 }
 }
 
 /** The room's referee. Holds the only full copy of the game and tells each player their part. */
@@ -52,6 +59,8 @@ export class HostRoom implements Room {
   private online = new Set<string>()
   private stalled = new Set<string>()
   private lastMove: number
+  /** When the computers last saw something new, or last had a think. */
+  private thinkingSince: number
   /** Someone has been asked to take the room over, but hasn't answered yet. */
   private offer: { id: string; at: number } | undefined
   private handed: Promise<HandedRoom> | undefined
@@ -70,7 +79,7 @@ export class HostRoom implements Room {
     this.channel.listen(hostTopic(secret), (m) => this.receive(m))
     this.channel.onMisdirected = (from) => this.forwardNotices(from)
     relay.onStatus(() => this.onChange())
-    this.lastMove = now()
+    this.lastMove = this.thinkingSince = now()
     for (const id of room.online ?? []) {
       this.online.add(id)
       this.lastSeen.set(id, now())
@@ -102,6 +111,9 @@ export class HostRoom implements Room {
   get level(): Level {
     return asLevel(this.room.level)
   }
+  get speed(): Speed {
+    return asSpeed(this.room.speed)
+  }
   get hasBots(): boolean {
     return this.room.members.some((m) => !m.pub)
   }
@@ -118,7 +130,8 @@ export class HostRoom implements Room {
     return this.room.removed ?? []
   }
 
-  private get playing(): boolean {
+  /** Cards are on the table. The table, the deck and the level of the computers are fixed until it is over. */
+  get playing(): boolean {
     return this.room.game !== undefined && !this.room.game.over
   }
 
@@ -130,6 +143,7 @@ export class HostRoom implements Room {
     const ids = this.room.members.map((m) => m.id)
     if (ids.length < MIN_PLAYERS) return this.onError('You need at least two players')
     this.room.game = newGame(ids, cryptoRandomInt)
+    this.thinkingSince = this.now()
     delete this.room.durak
     this.restartWait()
     this.commit()
@@ -145,15 +159,27 @@ export class HostRoom implements Room {
   }
 
   setTheme(theme: ThemeId): void {
-    if (theme === this.room.theme) return
+    if (this.playing || theme === this.room.theme) return
     this.room.theme = theme
     this.commit()
   }
 
-  /** Can change in the middle of a game, and counts from the next move. */
+  setDeck(deck: DeckId): void {
+    if (this.playing || deck === this.room.deck) return
+    this.room.deck = deck
+    this.commit()
+  }
+
   setLevel(level: Level): void {
-    if (level === this.level) return
+    if (this.playing || level === this.level) return
     this.room.level = level
+    this.commit()
+  }
+
+  /** Can change in the middle of a game, and counts from the next move. */
+  setSpeed(speed: Speed): void {
+    if (speed === this.speed) return
+    this.room.speed = speed
     this.commit()
   }
 
@@ -244,10 +270,14 @@ export class HostRoom implements Room {
   }
 
   /**
-   * One card a second, so people can follow. Passing shows nothing new, so every computer with
-   * nothing to add says so at once.
+   * One card at a time, with a pause before each, so people can follow. Passing shows nothing new,
+   * so every computer with nothing to add says so at once.
    */
   private moveBots(): void {
+    const pause = THINKING[this.speed]
+    const { taking } = this.room.game ?? {}
+    if (this.now() - this.thinkingSince < (taking ? Math.min(pause, THINKING_QUICKLY) : pause)) return
+    this.thinkingSince = this.now()
     let moved = false
     for (const m of this.room.members) {
       const { game } = this.room
@@ -305,7 +335,7 @@ export class HostRoom implements Room {
 
   /** The room as the next host gets it: this player gone, and a sealed notice for everyone else. */
   private async packRoom(heir: Member): Promise<HandedRoom> {
-    const { theme, level, game, durak, removed, rev } = this.room
+    const { theme, deck, level, speed, game, durak, removed, rev } = this.room
     const seated = this.playing && game!.players.some((p) => p.id === this.me)
     const members = this.room.members.flatMap((m): Member[] =>
       m.id !== this.me ? [m] : seated ? [{ ...m, bot: true, gone: true }] : [])
@@ -317,8 +347,9 @@ export class HostRoom implements Room {
     }))
     const known = (this.room.notices ?? []).filter((n) => others.some((m) => m.id === n.id))
     return {
-      members, theme, rev,
-      ...(level && { level }), ...(game && { game }), ...(durak && { durak }), ...(removed && { removed }),
+      members, rev,
+      ...(theme && { theme }), ...(deck && { deck }), ...(level && { level }), ...(speed && { speed }),
+      ...(game && { game }), ...(durak && { durak }), ...(removed && { removed }),
       notices: [...known, ...(await Promise.all(fresh))],
       online: [...this.online].filter((id) => others.some((m) => m.id === id)),
     }
@@ -461,6 +492,8 @@ export class HostRoom implements Room {
       throw err
     }
     this.afterPlay()
+    // Someone passing gives the computers nothing new to think about.
+    if (action.type !== 'done' || !this.room.game.table.length) this.thinkingSince = this.now()
     return null
   }
 
@@ -475,7 +508,7 @@ export class HostRoom implements Room {
     }
   }
 
-  /** Starts the countdown when someone begins taking the table. Cards added meanwhile don't extend it. */
+  /** Starts the countdown when someone begins taking the table, and drops it if a card is added. */
   private timeTake(): void {
     if (!this.room.game?.taking) {
       this.takeEnds = undefined
@@ -491,6 +524,7 @@ export class HostRoom implements Room {
     if (this.ended || this.room.handover || this.takeEnds === undefined) return
     if (this.now() < this.takeEnds + TAKE_GRACE) return
     this.room.game = endTake(this.room.game!)
+    this.thinkingSince = this.now()
     this.afterPlay()
     this.commit()
   }
@@ -516,6 +550,7 @@ export class HostRoom implements Room {
     return {
       rev,
       theme: asTheme(this.room.theme),
+      deck: asDeck(this.room.deck),
       members: members.map((m) => ({
         id: m.id,
         name: m.name,

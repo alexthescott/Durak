@@ -24,7 +24,7 @@ export function statusLine(
   const open = unbeaten(view.table).length
 
   if (view.taking) {
-    if (options.role === 'defend') return 'You are taking the cards. The others can still add to them.'
+    if (options.role === 'defend') return 'You are taking the cards, unless someone adds another.'
     if (options.attacks.size > 0) return `${defender} is taking the cards. Quick, you can add a ${rankList(view)}.`
     return `${defender} is taking the cards.`
   }
@@ -69,6 +69,21 @@ export function boutLine(view: GameView, me: string, nameOf: (id: string) => str
 export function bounceLine(pair: TablePair, me: string, nameOf: (id: string) => string): string | null {
   if (!pair.bouncedTo || pair.by === me) return null
   return `${nameOf(pair.by)} bounced the attack to ${pair.bouncedTo === me ? 'you' : nameOf(pair.bouncedTo)}`
+}
+
+/** Tells people that a card was added in time to stop someone from taking the table. */
+export function stoppedLine(before: GameView | undefined, view: GameView, me: string, nameOf: (id: string) => string): string | null {
+  if (!before?.taking || view.taking || view.over || view.bout !== before.bout) return null
+  const { by } = view.table.at(-1)!
+  const who = by === me ? 'You' : nameOf(by)
+  return `${who} added a card, so ${view.defender === me ? 'you can defend after all' : `${nameOf(view.defender)} decides again`}`
+}
+
+/** Tells people that someone else traded the two of trumps for the trump card. */
+export function swapLine(before: GameView | undefined, view: GameView, me: string, nameOf: (id: string) => string): string | null {
+  const { swap, trumpCard } = view
+  if (!before || !swap || swap.by === me || trumpCard === before.trumpCard) return null
+  return `${nameOf(swap.by)} swapped the ${cardName(trumpCard)} for the ${cardName(swap.took)}`
 }
 
 /**
