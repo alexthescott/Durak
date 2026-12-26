@@ -224,6 +224,83 @@ describe('bouncing', () => {
     expect([g.attacker, g.defender]).toEqual(['c', 'd'])
   })
 
+  it('moves the turn on past the bouncer when a bounce to the right is beaten', () => {
+    // With three players, a attacks b, who bounces it back to a, who holds. c attacks next, not a.
+    const g = run(
+      setup([
+        ['Clubs5', 'Clubs9', 'Diamonds9', 'Clubs10'],
+        ['Diamonds5', 'Diamonds6', 'Diamonds7'],
+        ['Spades6', 'Spades7', 'Spades8'],
+      ]),
+      ['a', attack('Clubs5')],
+      ['b', bounce('Diamonds5', 'a')],
+      ['a', defend('Clubs9', 'Clubs5')],
+      ['a', defend('Diamonds9', 'Diamonds5')],
+      ['b', done],
+      ['c', done],
+    )
+    expect(g.last).toMatchObject({ kind: 'beaten', defender: 'a', skipped: ['b'] })
+    expect([g.attacker, g.defender]).toEqual(['c', 'a'])
+  })
+
+  it('still lets a defender who beats a bounce to the left attack next', () => {
+    const g = run(
+      setup([
+        ['Clubs5', 'Clubs6', 'Clubs7'],
+        ['Diamonds5', 'Diamonds6', 'Diamonds7'],
+        ['Clubs9', 'Diamonds9', 'Spades8'],
+      ]),
+      ['a', attack('Clubs5')],
+      ['b', bounce('Diamonds5', 'c')],
+      ['c', defend('Clubs9', 'Clubs5')],
+      ['c', defend('Diamonds9', 'Diamonds5')],
+      ['a', done],
+      ['b', done],
+    )
+    expect(g.last!.skipped).toBeUndefined()
+    expect([g.attacker, g.defender]).toEqual(['c', 'a'])
+  })
+
+  it('gives c the next attack however an attack on b is bounced among four', () => {
+    // Trumps for whoever ends up defending, so any attack can be beaten.
+    const table = () =>
+      setup([
+        ['Clubs5', 'Spades5', 'Hearts7', 'Hearts8', 'Hearts9'],
+        ['Diamonds5', 'Diamonds6', 'Diamonds7', 'Diamonds8'],
+        ['Hearts3', 'Hearts4', 'Spades7', 'Spades8'],
+        ['Hearts10', 'Hearts11', 'Hearts12', 'Spades9'],
+      ])
+    const start = run(table(), ['a', attack('Clubs5')])
+    const beaten = (g: Game, trumps: Card[]) => {
+      const by = g.defender
+      g.table.map((p) => p.attack).forEach((card, i) => (g = play(g, by, defend(trumps[i]!, card))))
+      for (const p of g.players) if (p.id !== by) g = play(g, p.id, done(g))
+      return g
+    }
+    const left = beaten(run(start, ['b', bounce('Diamonds5', 'c')]), ['Hearts3', 'Hearts4'])
+    const right = beaten(run(start, ['b', bounce('Diamonds5', 'a')]), ['Hearts7', 'Hearts8'])
+    const twice = beaten(
+      run(start, ['b', bounce('Diamonds5', 'a')], ['a', bounce('Spades5', 'd')]),
+      ['Hearts10', 'Hearts11', 'Hearts12'],
+    )
+    const taken = run(start, ['b', bounce('Diamonds5', 'a')], ['a', take()])
+    expect([left, right, twice].map((g) => g.last!.kind)).toEqual(['beaten', 'beaten', 'beaten'])
+    for (const g of [left, right, twice, taken]) expect([g.attacker, g.defender, g.bout]).toEqual(['c', 'd', 2])
+    expect(twice.last!.skipped).toEqual(['a', 'b'])
+  })
+
+  it('lets the only opponent attack next after beating a bounce', () => {
+    const g = run(
+      setup([['Clubs5', 'Clubs9', 'Diamonds9', 'Clubs10'], ['Diamonds5', 'Diamonds6']]),
+      ['a', attack('Clubs5')],
+      ['b', bounce('Diamonds5', 'a')],
+      ['a', defend('Clubs9', 'Clubs5')],
+      ['a', defend('Diamonds9', 'Diamonds5')],
+      ['b', done],
+    )
+    expect([g.attacker, g.defender]).toEqual(['a', 'b'])
+  })
+
   it('costs nothing once the next attack has gone to someone else', () => {
     // b bounces left to c, who takes. d attacks a, who takes, and then b attacks as usual.
     let later = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', take()])
