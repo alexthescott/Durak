@@ -2,7 +2,7 @@
 
 Play Durak online with two to six people, each on their own computer or phone. One person hosts a room and shares the link; everyone else opens it and sits down. There is nothing to install and no account.
 
-**Play: https://alexthescott.github.io/Durak-Python/**
+**Play: https://alexthescott.github.io/Durak/**
 
 ![The Mansion table](docs/mansion.jpg)
 
