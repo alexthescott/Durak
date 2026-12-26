@@ -1,0 +1,246 @@
+/**
+ * Siege durak, following the house rules in the README. Pure game logic: no DOM, no network.
+ *
+ * Play is divided into bouts. In each bout one player opens the attack against the player on
+ * their left, anyone else may pile on cards of ranks already on the table, and the bout ends
+ * when the defender takes the table or every attack is beaten and nobody wants to add more.
+ */
+import { beats, fullDeck, rankOf, shuffle, sortHand, strength, suitOf } from './cards'
+import type { Card, RandomInt, Suit } from './cards'
+
+export const HAND_SIZE = 6
+export const MIN_PLAYERS = 2
+export const MAX_PLAYERS = 6
+
+export interface Player {
+  id: string
+  hand: Card[]
+  /** Has said they will add nothing more to the current bout. */
+  done: boolean
+}
+
+export interface TablePair {
+  attack: Card
+  by: string
+  defence?: Card
+}
+
+/** How the previous bout ended, so clients can animate and describe it. */
+export interface BoutResult {
+  kind: 'beaten' | 'taken'
+  defender: string
+  cards: Card[]
+}
+
+export interface Game {
+  trumpCard: Card
+  /** Drawn from the end; the face-up trump card is at index 0 and is drawn last. */
+  deck: Card[]
+  discard: Card[]
+  /** Seating order, clockwise. */
+  players: Player[]
+  bout: number
+  attacker: string
+  defender: string
+  table: TablePair[]
+  /** Players who got rid of all their cards, first out first. */
+  finished: string[]
+  last?: BoutResult
+  /** Set when the game ends. `durak` is null when the last players went out together. */
+  over?: { durak: string | null }
+}
+
+/**
+ * Every action names the bout it was meant for, so an action that crosses paths with the end
+ * of a bout is rejected instead of being applied to the next one.
+ */
+export type Action =
+  | { type: 'attack'; bout: number; card: Card }
+  | { type: 'defend'; bout: number; card: Card; target: Card }
+  | { type: 'take'; bout: number }
+  /** `ranks` is how many ranks the player could see; if a new one landed meanwhile, ask again. */
+  | { type: 'done'; bout: number; ranks: number }
+
+export class IllegalMove extends Error {}
+
+export const trumpOf = (game: Pick<Game, 'trumpCard'>): Suit => suitOf(game.trumpCard)
+
+export function tableRanks(table: readonly TablePair[]): Set<number> {
+  return new Set(table.flatMap((p) => (p.defence ? [p.attack, p.defence] : [p.attack])).map(rankOf))
+}
+
+export const unbeaten = (table: readonly TablePair[]): TablePair[] => table.filter((p) => !p.defence)
+
+/** How many more attack cards the defender can be made to face. */
+export const roomForAttacks = (table: readonly TablePair[], defenderCards: number): number =>
+  defenderCards - unbeaten(table).length
+
+export function newGame(ids: readonly string[], random: RandomInt): Game {
+  if (ids.length < MIN_PLAYERS || ids.length > MAX_PLAYERS) {
+    throw new Error(`Durak needs ${MIN_PLAYERS} to ${MAX_PLAYERS} players`)
+  }
+  const deck = shuffle(fullDeck(), random)
+  const trumpCard = deck[0]!
+  const trump = suitOf(trumpCard)
+  const players = ids.map((id): Player => ({ id, hand: [], done: false }))
+  for (let i = 0; i < HAND_SIZE; i++) for (const p of players) p.hand.push(deck.pop()!)
+  for (const p of players) p.hand = sortHand(p.hand, trump)
+
+  // Lowest card opens. Plain cards count as lower than trumps, and ties are broken at random.
+  const lowest = Math.min(...players.map((p) => strength(p.hand[0]!, trump)))
+  const openers = players.filter((p) => strength(p.hand[0]!, trump) === lowest)
+  const attacker = openers[random(openers.length)]!.id
+
+  const game: Game = {
+    trumpCard,
+    deck,
+    discard: [],
+    players,
+    bout: 1,
+    attacker,
+    defender: '',
+    table: [],
+    finished: [],
+  }
+  game.defender = nextWithCards(game, attacker)
+  return game
+}
+
+function player(game: Game, id: string): Player {
+  const found = game.players.find((p) => p.id === id)
+  if (!found) throw new IllegalMove('You are not in this game')
+  return found
+}
+
+/** The next player clockwise from `id` who still holds cards. */
+function nextWithCards(game: Game, id: string): string {
+  const start = game.players.findIndex((p) => p.id === id)
+  for (let i = 1; i <= game.players.length; i++) {
+    const p = game.players[(start + i) % game.players.length]!
+    if (p.hand.length > 0) return p.id
+  }
+  throw new Error('Nobody has cards')
+}
+
+/** Returns the game after `action`, or throws IllegalMove. The input is never modified. */
+export function play(before: Game, id: string, action: Action): Game {
+  const game = structuredClone(before)
+  if (game.over) throw new IllegalMove('The game is over')
+  if (action.bout !== game.bout) throw new IllegalMove('That round just ended')
+  const me = player(game, id)
+  const defender = player(game, game.defender)
+  const trump = trumpOf(game)
+
+  switch (action.type) {
+    case 'attack': {
+      if (id === game.defender) throw new IllegalMove('You are defending')
+      requireCard(me, action.card)
+      if (game.table.length === 0) {
+        if (id !== game.attacker) throw new IllegalMove('Wait for the first attack')
+      } else if (!tableRanks(game.table).has(rankOf(action.card))) {
+        throw new IllegalMove('You can only add ranks already on the table')
+      }
+      if (roomForAttacks(game.table, defender.hand.length) < 1) {
+        throw new IllegalMove('The defender has no more cards to answer with')
+      }
+      discardFromHand(game, me, action.card)
+      const newRank = !tableRanks(game.table).has(rankOf(action.card))
+      game.table.push({ attack: action.card, by: id })
+      if (newRank) reopen(game)
+      me.done = false
+      break
+    }
+    case 'defend': {
+      if (id !== game.defender) throw new IllegalMove('You are not defending')
+      requireCard(me, action.card)
+      const pair = game.table.find((p) => p.attack === action.target)
+      if (!pair || pair.defence) throw new IllegalMove('That attack is already beaten')
+      if (!beats(action.card, pair.attack, trump)) throw new IllegalMove('That card does not beat it')
+      const newRank = !tableRanks(game.table).has(rankOf(action.card))
+      discardFromHand(game, me, action.card)
+      pair.defence = action.card
+      if (newRank) reopen(game)
+      break
+    }
+    case 'take': {
+      if (id !== game.defender) throw new IllegalMove('You are not defending')
+      if (unbeaten(game.table).length === 0) throw new IllegalMove('There is nothing to take')
+      endBout(game, 'taken')
+      return game
+    }
+    case 'done': {
+      if (id === game.defender) throw new IllegalMove('You are defending')
+      if (game.table.length === 0) throw new IllegalMove('Nobody has attacked yet')
+      if (action.ranks !== tableRanks(game.table).size) throw new IllegalMove('A new card was just played')
+      me.done = true
+      break
+    }
+    default:
+      // Actions arrive over the network, so the type is only a promise.
+      throw new IllegalMove('Unknown move')
+  }
+
+  if (unbeaten(game.table).length === 0) {
+    const canAdd = game.players.some((p) => p.id !== game.defender && p.hand.length > 0 && !p.done)
+    if (!canAdd || defender.hand.length === 0) endBout(game, 'beaten')
+  }
+  return game
+}
+
+function requireCard(p: Player, card: Card): void {
+  if (!p.hand.includes(card)) throw new IllegalMove('You do not have that card')
+}
+
+function discardFromHand(game: Game, p: Player, card: Card): void {
+  p.hand = p.hand.filter((c) => c !== card)
+  markFinished(game, p)
+}
+
+/** With no deck left to draw from, an empty hand is final. */
+function markFinished(game: Game, p: Player): void {
+  if (p.hand.length === 0 && game.deck.length === 0 && !game.finished.includes(p.id)) game.finished.push(p.id)
+}
+
+/** A new rank gives everyone a fresh chance to add cards. */
+function reopen(game: Game): void {
+  for (const p of game.players) p.done = false
+}
+
+function endBout(game: Game, kind: BoutResult['kind']): void {
+  const cards = game.table.flatMap((p) => (p.defence ? [p.attack, p.defence] : [p.attack]))
+  const defender = player(game, game.defender)
+  if (kind === 'taken') defender.hand.push(...cards)
+  else game.discard.push(...cards)
+  game.last = { kind, defender: defender.id, cards }
+  game.table = []
+  game.bout++
+  reopen(game)
+  drawUp(game)
+
+  const trump = trumpOf(game)
+  for (const p of game.players) {
+    p.hand = sortHand(p.hand, trump)
+    // Someone who ran out earlier in the bout may have found the deck already emptied.
+    markFinished(game, p)
+  }
+
+  const holding = game.players.filter((p) => p.hand.length > 0)
+  if (holding.length <= 1) {
+    game.over = { durak: holding[0]?.id ?? null }
+    return
+  }
+  // A defender who held attacks next; one who took is skipped.
+  game.attacker =
+    kind === 'beaten' && defender.hand.length > 0 ? defender.id : nextWithCards(game, defender.id)
+  game.defender = nextWithCards(game, game.attacker)
+}
+
+/** Attacker draws first, then counterclockwise, which leaves the defender last. */
+function drawUp(game: Game): void {
+  const n = game.players.length
+  const start = game.players.findIndex((p) => p.id === game.attacker)
+  for (let i = 0; i < n; i++) {
+    const p = game.players[(start - i + n) % n]!
+    while (p.hand.length < HAND_SIZE && game.deck.length > 0) p.hand.push(game.deck.pop()!)
+  }
+}

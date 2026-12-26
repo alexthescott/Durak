@@ -1,0 +1,116 @@
+/**
+ * Messages travel through public relays that anyone can listen to, so nothing readable is sent.
+ *
+ * Two layers: a room key derived from the room code hides everything from outsiders, and inside
+ * it a key shared by one guest and the host hides that guest's hand from the other players.
+ */
+const te = new TextEncoder()
+const td = new TextDecoder()
+
+// No 0/O, 1/I/L: codes get read out over the phone.
+const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+export const CODE_LENGTH = 6
+
+export function newCode(): string {
+  let out = ''
+  while (out.length < CODE_LENGTH) {
+    const byte = crypto.getRandomValues(new Uint8Array(1))[0]!
+    if (byte < 248) out += CODE_ALPHABET[byte % 31]
+  }
+  return out
+}
+
+/** Tidies typed input: case, spaces and dashes don't matter. */
+export const cleanCode = (raw: string): string =>
+  [...raw.toUpperCase()].filter((c) => CODE_ALPHABET.includes(c)).join('').slice(0, CODE_LENGTH)
+
+export const isCode = (code: string): boolean => cleanCode(code) === code && code.length === CODE_LENGTH
+
+export const toBase64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes))
+export const fromBase64 = (text: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+const toHex = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+export interface RoomSecret {
+  /** Topic prefix. Derived from the code, but doesn't reveal it. */
+  topic: string
+  key: CryptoKey
+}
+
+export async function roomSecret(code: string): Promise<RoomSecret> {
+  const base = await crypto.subtle.importKey('raw', te.encode(code), 'PBKDF2', false, ['deriveBits'])
+  const bits = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: te.encode('durak-room-v1'), iterations: 200_000 },
+      base,
+      384,
+    ),
+  )
+  return {
+    topic: `durak/${toHex(bits.slice(0, 16))}`,
+    key: await crypto.subtle.importKey('raw', bits.slice(16), 'AES-GCM', false, ['encrypt', 'decrypt']),
+  }
+}
+
+const EC = { name: 'ECDH', namedCurve: 'P-256' }
+
+/** A person in a room. The id is a fingerprint of the public key, so it can't be claimed by others. */
+export interface Identity {
+  id: string
+  pub: string
+  privateKey: CryptoKey
+}
+export interface SavedIdentity {
+  id: string
+  pub: string
+  jwk: JsonWebKey
+}
+
+export async function fingerprint(pub: string): Promise<string> {
+  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', fromBase64(pub))).slice(0, 8))
+}
+
+export async function newIdentity(): Promise<SavedIdentity> {
+  const pair = await crypto.subtle.generateKey(EC, true, ['deriveKey'])
+  const pub = toBase64(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)))
+  return { id: await fingerprint(pub), pub, jwk: await crypto.subtle.exportKey('jwk', pair.privateKey) }
+}
+
+export async function loadIdentity(saved: SavedIdentity): Promise<Identity> {
+  const privateKey = await crypto.subtle.importKey('jwk', saved.jwk, EC, false, ['deriveKey'])
+  return { id: saved.id, pub: saved.pub, privateKey }
+}
+
+export async function sharedKey(me: Identity, theirPub: string): Promise<CryptoKey> {
+  const pub = await crypto.subtle.importKey('raw', fromBase64(theirPub), EC, false, [])
+  return crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, me.privateKey, { name: 'AES-GCM', length: 256 }, false, [
+    'encrypt',
+    'decrypt',
+  ])
+}
+
+/** `context` must match when opening; it pins a message to the topic it was sent on. */
+export async function seal(key: CryptoKey, value: unknown, context: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const body = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: te.encode(context) },
+      key,
+      te.encode(JSON.stringify(value)),
+    ),
+  )
+  const out = new Uint8Array(12 + body.length)
+  out.set(iv)
+  out.set(body, 12)
+  return toBase64(out)
+}
+
+export async function open(key: CryptoKey, sealed: string, context: string): Promise<unknown> {
+  const bytes = fromBase64(sealed)
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: te.encode(context) },
+    key,
+    bytes.slice(12),
+  )
+  return JSON.parse(td.decode(plain))
+}

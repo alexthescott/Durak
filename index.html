@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Play Durak online with two to six people. Host a room, share the link, deal." />
+    <meta name="theme-color" content="#06130b" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-130 -130 260 260'%3E%3Cpath fill='%23c0323a' d='M-52 72C-62 24-40-2-70-14-88-21-98-6-96 12-122-22-104-58-66-54-26-50-12-10-6 72ZM52 72C62 24 40-2 70-14 88-21 98-6 96 12 122-22 104-58 66-54 26-50 12-10 6 72Z'/%3E%3Cpath fill='%234c4be0' d='M-34 72C-40 10-22-42 0-78 22-42 40 10 34 72Z'/%3E%3Cg fill='%23e0b354'%3E%3Ccircle cx='-96' cy='22' r='15'/%3E%3Ccircle cx='96' cy='22' r='15'/%3E%3Ccircle cy='-84' r='15'/%3E%3Crect x='-62' y='70' width='124' height='26' rx='8'/%3E%3C/g%3E%3C/svg%3E" />
+    <title>Durak</title>
+    <script type="module" src="/src/ui/main.ts"></script>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="table" aria-hidden="true"></canvas>
+      <div id="labels"></div>
+      <div id="ui"></div>
+      <div id="toast" role="status"></div>
+      <dialog id="dialog"></dialog>
+    </main>
+  </body>
+</html>
