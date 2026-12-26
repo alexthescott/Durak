@@ -35,7 +35,7 @@ Instead of defending, a player can bounce the attack to the player on their left
 
 - A defender can only bounce before they have beaten any card in the attack.
 - The new defender must have at least as many cards as there are attacks on the table, including the one just added.
-- Bouncing counts as an attack. The next time it would be the bouncer's turn to attack, they are skipped and the player on their left attacks instead. They can still contribute to other attacks. Bouncing several times before then still costs only one turn, and so does bouncing and then picking up the table.
+- Bouncing counts as an attack. If it would be the bouncer's turn to attack right after the bounced attack ends, they are skipped and the player on their left attacks instead. They can still contribute. The penalty ends there: if someone else was due to attack next anyway, the bouncer loses nothing and attacks as usual when their turn comes. Bouncing several times still costs only one turn, and so does bouncing and then picking up the table.
 
 ### Contributing
 Any non-defending player can contribute to an attack by playing any card with the same value of cards played on the table. This is to say if a 2 and a 5 have been played, any non-defending player can play their 2's or 5's. Contributers cannot play more cards than the defending player has available in their hand. Any contributed attack must be defended.

@@ -5,7 +5,7 @@
  * their left, anyone else may pile on cards of ranks already on the table, and the bout ends
  * when the defender takes the table or every attack is beaten and nobody wants to add more.
  * A defender who hasn't beaten anything yet may instead bounce the attack to a neighbour by
- * adding a card of the same rank, at the price of the next attack that would have been theirs.
+ * adding a card of the same rank, but then can't be the one to open the very next bout.
  */
 import { beats, fullDeck, rankOf, shuffle, sortHand, strength, suitOf } from './cards'
 import type { Card, RandomInt, Suit } from './cards'
@@ -19,8 +19,6 @@ export interface Player {
   hand: Card[]
   /** Has said they will add nothing more to the current bout. */
   done: boolean
-  /** Has bounced an attack, so they are passed over the next time it is their turn to attack. */
-  bounced?: boolean
 }
 
 export interface TablePair {
@@ -36,7 +34,7 @@ export interface BoutResult {
   kind: 'beaten' | 'taken'
   defender: string
   cards: Card[]
-  /** Players whose turn to attack was passed over because they had bounced. */
+  /** Players who would have attacked next, but were passed over for bouncing in this bout. */
   skipped?: string[]
 }
 
@@ -204,7 +202,6 @@ export function play(before: Game, id: string, action: Action): Game {
       }
       discardFromHand(game, me, action.card)
       game.table.push({ attack: action.card, by: id, bouncedTo: action.to })
-      me.bounced = true
       game.attacker = id
       game.defender = action.to
       // Adding cards against someone else is a new decision.
@@ -259,6 +256,7 @@ function reopen(game: Game): void {
 function endBout(game: Game, kind: BoutResult['kind']): void {
   const cards = game.table.flatMap((p) => (p.defence ? [p.attack, p.defence] : [p.attack]))
   const defender = player(game, game.defender)
+  const bouncers = new Set(game.table.filter((p) => p.bouncedTo).map((p) => p.by))
   if (kind === 'taken') defender.hand.push(...cards)
   else game.discard.push(...cards)
   game.last = { kind, defender: defender.id, cards }
@@ -280,11 +278,11 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
     return
   }
   // A defender who held attacks next. One who took misses that turn, which also pays for a bounce.
-  if (kind === 'taken') defender.bounced = false
+  // Bouncing only matters here: anyone who wasn't about to attack owes nothing in later bouts.
+  if (kind === 'taken') bouncers.delete(defender.id)
   let next = kind === 'beaten' && defender.hand.length > 0 ? defender : player(game, nextWithCards(game, defender.id))
   const skipped: string[] = []
-  while (next.bounced) {
-    next.bounced = false
+  while (bouncers.delete(next.id)) {
     skipped.push(next.id)
     next = player(game, nextWithCards(game, next.id))
   }

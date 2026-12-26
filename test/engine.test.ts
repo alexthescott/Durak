@@ -216,20 +216,21 @@ describe('bouncing', () => {
     expect(play(g2, 'd', attack('Hearts5', 1, 'c')).table).toHaveLength(3)
   })
 
-  it('costs the bouncer their next attack, whenever that comes', () => {
+  it('costs the bouncer the very next attack, if it would have been theirs', () => {
     // b bounces right to a, who takes, so b would attack next.
     const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')], ['a', take()])
     expect(g.last!.skipped).toEqual(['b'])
     expect([g.attacker, g.defender]).toEqual(['c', 'd'])
-    expect(g.players[1]!.bounced).toBe(false)
+  })
 
-    // b bounces left to c, who takes. d attacks a, who takes, and only then is b passed over.
+  it('costs nothing once the next attack has gone to someone else', () => {
+    // b bounces left to c, who takes. d attacks a, who takes, and then b attacks as usual.
     let later = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', take()])
     expect(later.last!.skipped).toBeUndefined()
     expect([later.attacker, later.defender]).toEqual(['d', 'a'])
     later = run(later, ['d', attack('Hearts8', 2, 'a')], ['a', take(2)])
-    expect(later.last!.skipped).toEqual(['b'])
-    expect([later.attacker, later.defender]).toEqual(['c', 'd'])
+    expect(later.last!.skipped).toBeUndefined()
+    expect([later.attacker, later.defender]).toEqual(['b', 'c'])
   })
 
   it('costs a turn even after holding the attack yourself', () => {
@@ -255,7 +256,6 @@ describe('bouncing', () => {
 
   it('costs one turn, not two, to bounce and then take', () => {
     const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', bounce('Spades5', 'b')], ['b', take()])
-    expect(g.players[1]!.bounced).toBe(false)
     expect(g.last!.skipped).toEqual(['c'])
     expect(g.attacker).toBe('d')
   })

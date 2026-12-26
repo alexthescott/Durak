@@ -7,8 +7,8 @@ import type { GameView } from './view'
 
 /**
  * Picks a move using only what a human in that seat could see, or null if there is nothing to do.
- * Plays its cheapest legal card and holds trumps back until the deck runs out. Bouncing costs an
- * attack, so it only does that to save a trump or to avoid taking.
+ * Plays its cheapest legal card and holds trumps back until the deck runs out. Bouncing can cost
+ * the next attack, so it only does that to save a trump or to avoid taking.
  */
 export function botMove(view: GameView, id: string): Action | null {
   const options = optionsFor(view, id)
