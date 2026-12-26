@@ -171,6 +171,15 @@ try {
   }
   log('played a card with the keyboard, and it is put into words for everyone')
 
+  let taker
+  for (const p of everyone) if (await p.locator('#take').count()) taker = p
+  const [startedTaking] = await Promise.all([Date.now(), press(taker.locator('#take')), ...everyone.map((p) => p.waitForSelector('#clock'))])
+  for (const p of everyone) assert.match(await p.textContent('#clock'), /^[1-3]$/)
+  assert.equal(await taker.locator('#take').count(), 0)
+  await Promise.all(everyone.map((p) => p.waitForSelector('#clock', { state: 'detached' })))
+  assert.ok(Date.now() - startedTaking >= 3000, 'the others got less than three seconds')
+  log('taking the cards counts down for everyone first')
+
   await kim.click('#menu')
   await kim.click('#leave')
   await kim.waitForSelector('.home')

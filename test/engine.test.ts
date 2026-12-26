@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { beats, cryptoRandomInt, fullDeck, rankOf, suitOf } from '../src/engine/cards'
 import type { Card, RandomInt, Suit } from '../src/engine/cards'
-import { IllegalMove, newGame, play, tableRanks } from '../src/engine/game'
+import { IllegalMove, endTake, newGame, play, tableRanks } from '../src/engine/game'
 import type { Action, Game } from '../src/engine/game'
 import { optionsFor, viewFor, waitingOn } from '../src/engine/view'
 import { LEVEL_IDS, asLevel, botMove, legalMoves } from '../src/engine/bot'
@@ -38,8 +38,10 @@ const bounce = (card: Card, to: string, bout = 1): Action => ({ type: 'bounce', 
 const defend = (card: Card, target: Card, bout = 1): Action => ({ type: 'defend', bout, card, target })
 const take = (bout = 1): Action => ({ type: 'take', bout })
 const done = (g: Game): Action => ({ type: 'done', bout: g.bout, ranks: tableRanks(g.table).size, defender: g.defender })
+/** Plays the moves in order. When someone takes, time runs out before anyone adds a card. */
 const run = (g: Game, ...moves: [string, Action | ((g: Game) => Action)][]): Game =>
-  moves.reduce((s, [id, a]) => play(s, id, typeof a === 'function' ? a(s) : a), g)
+  moves.reduce((s, [id, a]) => endTake(play(s, id, typeof a === 'function' ? a(s) : a)), g)
+const seenBy = (g: Game, id: string) => optionsFor(viewFor(g, id), id)
 const hand = (g: Game, id: string) => g.players.find((p) => p.id === id)!.hand
 
 describe('cards', () => {
@@ -133,7 +135,7 @@ describe('a bout', () => {
     const stale = done(g)
     const g2 = play(g, 'b', defend('Clubs9', 'Clubs5'))
     expect(() => play(g2, 'c', stale)).toThrow(IllegalMove)
-    const g3 = play(g, 'b', take())
+    const g3 = run(g, ['b', take()])
     expect(g3.attacker).toBe('c')
     expect(() => play(g3, 'c', attack('Diamonds5', 1))).toThrow('round just ended')
   })
@@ -147,6 +149,62 @@ describe('a bout', () => {
     expect(hand(g2, 'a')).toEqual(expect.arrayContaining(['Spades8', 'Spades7', 'Spades6', 'Spades5', 'Spades4']))
     expect(hand(g2, 'c')).toContain('Spades2')
     expect(hand(g2, 'b')).toEqual(['Clubs10', 'Hearts2'])
+  })
+})
+
+describe('taking', () => {
+  const start = () =>
+    play(
+      setup([
+        ['Clubs5', 'Diamonds5', 'Clubs6'],
+        ['Clubs9', 'Clubs10', 'Clubs11', 'Clubs12'],
+        ['Spades5', 'Spades6', 'Hearts5'],
+      ]),
+      'a',
+      attack('Clubs5'),
+    )
+
+  it('leaves the others time to add cards, which the defender takes too', () => {
+    let g = play(start(), 'b', take())
+    expect([g.taking, g.bout, g.table.length]).toEqual([true, 1, 1])
+    g = play(play(g, 'c', attack('Spades5')), 'a', attack('Diamonds5'))
+    expect(g.taking).toBe(true)
+    g = endTake(g)
+    expect(g.last).toMatchObject({ kind: 'taken', defender: 'b', cards: ['Clubs5', 'Spades5', 'Diamonds5'] })
+    expect(g.taking).toBeUndefined()
+    expect(hand(g, 'b')).toHaveLength(7)
+    expect([g.attacker, g.defender, g.bout]).toEqual(['c', 'a', 2])
+  })
+
+  it('cannot be taken back, and leaves the defender nothing to do', () => {
+    const g = play(start(), 'b', take())
+    const { canTake, defences, bounces } = seenBy(g, 'b')
+    expect([canTake, defences.size, bounces.size]).toEqual([false, 0, 0])
+    for (const move of [take(), defend('Clubs9', 'Clubs5')]) expect(() => play(g, 'b', move)).toThrow('already taking')
+    expect(() => play(g, 'c', attack('Spades6'))).toThrow('ranks already on the table')
+    expect(waitingOn(viewFor(g, 'a'))).toEqual([])
+  })
+
+  it('ends as soon as everyone else is done', () => {
+    let g = play(start(), 'b', take())
+    g = play(g, 'a', done(g))
+    expect([g.taking, seenBy(g, 'c').attacks]).toEqual([true, new Set(['Spades5', 'Hearts5'])])
+    expect(play(g, 'c', done(g)).last!.kind).toBe('taken')
+    // Nobody left to wait for when they had all said so before.
+    const early = start()
+    const passed = play(play(early, 'a', done(early)), 'c', done(early))
+    expect(play(passed, 'b', take()).bout).toBe(2)
+  })
+
+  it('ends once the defender could not face any more cards', () => {
+    const g = play(setup([['Clubs5', 'Diamonds5', 'Hearts5'], ['Clubs9', 'Clubs10'], ['Spades5', 'Spades6']]), 'a', attack('Clubs5'))
+    const full = play(play(g, 'b', take()), 'c', attack('Spades5'))
+    expect(full.last!.cards).toEqual(['Clubs5', 'Spades5'])
+    expect(play(play(g, 'c', attack('Spades5')), 'b', take()).bout).toBe(2)
+  })
+
+  it('does not end a round nobody is taking', () => {
+    expect(endTake(start())).toEqual(start())
   })
 })
 
@@ -345,14 +403,14 @@ describe('bouncing', () => {
       ['b', bounce('Diamonds5', 'c')],
     )
     expect(g.finished).toEqual(['b'])
-    expect(play(g, 'c', take()).attacker).toBe('a')
+    expect(run(g, ['c', take()]).attacker).toBe('a')
   })
 
   it('draws the bouncer first and the new defender last', () => {
     const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')])
     g.deck = ['Hearts2', 'Clubs14', 'Clubs13', 'Clubs12', 'Clubs11']
     g.players[0]!.hand = []
-    const g2 = play(g, 'a', take())
+    const g2 = run(g, ['a', take()])
     expect(hand(g2, 'b')).toEqual(expect.arrayContaining(['Clubs11', 'Clubs12', 'Clubs13']))
     expect(hand(g2, 'd')).toEqual(expect.arrayContaining(['Clubs14', 'Hearts2']))
     expect(hand(g2, 'a').sort()).toEqual(['Clubs5', 'Diamonds5'])
@@ -465,6 +523,7 @@ describe('whole games', () => {
         const moves = everyMove(g)
         expect(moves.length).toBeGreaterThan(0)
         g = play(g, ...moves[random(moves.length)]!)
+        if (g.taking && random(4) === 0) g = endTake(g)
         checkInvariants(g)
       }
     }

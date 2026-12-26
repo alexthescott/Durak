@@ -37,6 +37,7 @@ let lastGame: GameView | undefined
 /** What was played last, in words. */
 let lastPlays: string[] = []
 let wasMyMove = false
+let wasTaking = false
 
 // --- Small pieces -------------------------------------------------------------------------------
 
@@ -437,7 +438,7 @@ function playCard(card: Card): void {
   else if (options.role === 'attack' && game.table.length > 0) {
     const fits = tableRanks(game.table).has(rankOf(card))
     toast(fits ? `${nameOf(game.defender)} has no cards left to answer with` : 'You can only add ranks already on the table')
-  } else toast('Not yet')
+  } else toast(game.taking && options.role === 'defend' ? 'You are already taking the cards' : 'Not yet')
 }
 
 function playOnto(target: Card): void {
@@ -471,12 +472,15 @@ function showGame(game: GameView): void {
   lastBounce = bounce?.attack
 
   const opening = options.attacks.size > 0 && game.table.length === 0
-  const myMove = options.canTake || opening || (options.canDone && options.attacks.size > 0)
+  const rushed = game.taking === true && options.attacks.size > 0
+  const myMove = options.canTake || opening || rushed || (options.canDone && options.attacks.size > 0)
   document.title = game.over ? 'Game over · Durak' : myMove ? 'Your move · Durak' : 'Durak'
   // Nobody needs calling to a table where the computer is playing for them.
   const called = myMove && !member(me)?.bot
-  if (called && !wasMyMove && !game.over) nudge()
+  // There are only seconds to add to a table being taken, so that is worth another call.
+  if (called && (!wasMyMove || (rushed && !wasTaking)) && !game.over) nudge()
   wasMyMove = called
+  wasTaking = game.taking === true
   passByItself(options)
 
   // The toast announces bounces and finished rounds.
@@ -490,6 +494,15 @@ function showGame(game: GameView): void {
 
   render(ui, topBar(), connectionNotice(), game.over ? result(game) : controls(game, options, myMove), handKeys(game, options))
 }
+
+/** Whole seconds left to add cards to a table being taken. */
+const takeSeconds = (): string => String(Math.ceil(Math.max(0, (room?.takeEnds ?? 0) - Date.now()) / 1000))
+
+setInterval(() => {
+  const clock = document.getElementById('clock')
+  const left = takeSeconds()
+  if (clock && clock.textContent !== left) clock.textContent = left
+}, 100)
 
 let passing = ''
 const passKey = (game: GameView) => [game.bout, game.defender, tableRanks(game.table).size].join()
@@ -517,7 +530,9 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
   // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
   const ways = (selected && options.bounces.get(selected)) || []
   return h('section', { class: ways.length > 0 ? 'controls bouncing' : 'controls' },
-    h('p', { class: myMove ? 'status mine' : 'status' }, statusLine(game, room!.me, options, selected, nameOf)),
+    h('p', { class: myMove ? 'status mine' : 'status' },
+      game.taking && h('span', { id: 'clock', 'aria-hidden': 'true' }, takeSeconds()),
+      statusLine(game, room!.me, options, selected, nameOf)),
     ...ways.map((id) =>
       h('button', { id: `bounce-${id}`, class: 'primary', onclick: () => bounceTo(id) }, `Bounce to ${nameOf(id)}`)),
     options.canTake && ways.length === 0 &&
@@ -608,7 +623,7 @@ function placeLabels(): void {
       : !game || !p ? (m.bot ? 'computer' : '')
       : out ? 'out'
       : game.over ? ''
-      : id === game.defender ? 'defending'
+      : id === game.defender ? (game.taking ? 'taking' : 'defending')
       : id === game.attacker && game.table.length === 0 ? 'attacking'
       : p.done ? 'done'
       : m.stalled ? 'thinking'
@@ -701,7 +716,7 @@ function showRules(): void {
     rule('Attack', 'The attacker plays a card against the player on their left. After that, anyone but the defender can add cards of any rank already on the table, up to the number of cards the defender holds.'),
     rule('Defend', 'Beat each card with a higher one of the same suit, or with any trump. A trump can only be beaten by a higher trump.'),
     rule('Bounce', 'If you haven’t beaten anything yet, you can add a card of the same rank to push the whole attack to the player on your left or right. They need enough cards to answer all of it, and they can bounce it on again. It counts as your attack, so if you would attack next, you are skipped. That only applies to the very next attack. Beating an attack that was bounced to the right doesn’t earn you the next one: the turn carries on to your left.'),
-    rule('End of the round', 'Beat everything and the cards are out of the game, and you attack next. If you can’t or won’t, take every card on the table and miss your turn to attack.'),
+    rule('End of the round', 'Beat everything and the cards are out of the game, and you attack next. If you can’t or won’t, take every card on the table and miss your turn to attack. When you take, the others get three seconds to add more cards of ranks on the table, unless they have all said they are done.'),
     rule('Drawing', 'Everyone then draws back up to six, attacker first and defender last. If the attack was bounced, the last to bounce it counts as the attacker. Once the deck is gone, play on until one player is left.'),
   )
 }

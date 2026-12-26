@@ -20,6 +20,8 @@ export interface GameView {
   defender: string
   table: TablePair[]
   finished: string[]
+  /** The defender is picking up the table, and the others have a moment to add to it. */
+  taking?: true
   last?: BoutResult
   /** Bouts in a row that only moved cards from hand to hand. */
   takes?: number
@@ -39,6 +41,7 @@ export function viewFor(game: Game, id: string): GameView {
     defender: game.defender,
     table: game.table,
     finished: game.finished,
+    ...(game.taking && { taking: game.taking }),
     ...(game.last && { last: game.last }),
     ...(game.takes && { takes: game.takes }),
     ...(game.over && { over: game.over }),
@@ -48,7 +51,8 @@ export function viewFor(game: Game, id: string): GameView {
 
 /** Everyone the game can't go on without. Others may have a choice too, but nobody waits for them. */
 export function waitingOn(view: GameView): string[] {
-  if (view.over) return []
+  // While someone is taking the table, the clock moves things on.
+  if (view.over || view.taking) return []
   if (view.table.length === 0) return [view.attacker]
   if (unbeaten(view.table).length > 0) return [view.defender]
   return view.players.filter((p) => p.id !== view.defender && p.cards > 0 && !p.done).map((p) => p.id)
@@ -76,6 +80,7 @@ export function optionsFor(view: GameView, id: string): Options {
 
   if (id === view.defender) {
     out.role = 'defend'
+    if (view.taking) return out
     out.canTake = open.length > 0
     const trump: Suit = suitOf(view.trumpCard)
     const ranks = tableRanks(view.table)

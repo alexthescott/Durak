@@ -50,7 +50,11 @@ Instead of defending, a player can bounce the attack to the player on their left
 Any non-defending player can contribute to an attack by playing any card with the same value of cards played on the table. This is to say if a 2 and a 5 have been played, any non-defending player can play their 2's or 5's. Contributers cannot play more cards than the defending player has available in their hand. Any contributed attack must be defended.
 
 ### End of turn
-If the defender is able to defend every card they are attacked with, the table is cleared and sent to a discard pile. If the defender is not able to defend the table, they must pick up the table, forfiting their next attack. Each player must have at least 6 cards at the end of an attack. The attacker picks up cards from the deck first, continuing counterclockwise until every player has enough cards, with the defender last. If the attack was bounced, the last player to bounce it counts as the attacker.
+If the defender is able to defend every card they are attacked with, the table is cleared and sent to a discard pile. If the defender is not able to defend the table, they must pick up the table, forfiting their next attack.
+
+Giving up quickly is not a way to avoid extra cards. When a defender takes, a 3 second countdown starts for the whole table, and anyone who can still contribute may keep adding cards for the defender to pick up. Cards added do not restart the countdown, and a card played right as it ends still counts: a tie goes to the attacker. The usual limit applies, so the defender never faces more cards than they hold. The countdown is cut short once everyone has said they are done adding or the limit is reached. The defender cannot change their mind once it has started.
+
+Each player must have at least 6 cards at the end of an attack. The attacker picks up cards from the deck first, continuing counterclockwise until every player has enough cards, with the defender last. If the attack was bounced, the last player to bounce it counts as the attacker.
 
 ### End Game
 Once all of the cards from the deck are gone, players continue battling untile a single player remains. The final player remaining after the last defence is the durak, or 'fool'. This is to say that every player wins excluding one luckly loser 😁

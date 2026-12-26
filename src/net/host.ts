@@ -1,7 +1,7 @@
 import { asLevel, botMove } from '../engine/bot'
 import type { Level } from '../engine/bot'
 import { cryptoRandomInt } from '../engine/cards'
-import { IllegalMove, MAX_PLAYERS, MIN_PLAYERS, newGame, play } from '../engine/game'
+import { IllegalMove, MAX_PLAYERS, MIN_PLAYERS, endTake, newGame, play } from '../engine/game'
 import type { Action } from '../engine/game'
 import { viewFor, waitingOn } from '../engine/view'
 import { asTheme } from '../themes'
@@ -27,6 +27,10 @@ export interface SavedRoom extends RoomState {
 const OFFLINE_AFTER = 14_000
 /** How long the game waits for someone who is connected before the host is offered a stand-in. */
 export const STALLED_AFTER = 30_000
+/** How long everyone gets to add cards once a defender decides to take the table. */
+export const TAKE_COUNTDOWN = 3_000
+/** A card played as the countdown ends still has to travel here, and a tie goes to the attacker. */
+export const TAKE_GRACE = 500
 /** How long a guest gets to say they can take the room over. */
 const OFFER_LASTS = 8_000
 
@@ -39,6 +43,8 @@ export function newRoom(code: string, identity: SavedIdentity, name: string, the
 export class HostRoom implements Room {
   readonly isHost = true
   readonly me: string
+  /** Not saved: after a reload, or a change of host, the countdown starts again. */
+  takeEnds: number | undefined
   onChange = () => {}
   onError: (message: string) => void = () => {}
   private channel: Channel
@@ -70,6 +76,7 @@ export class HostRoom implements Room {
       this.lastSeen.set(id, now())
     }
     delete room.online
+    this.timeTake()
     this.commit()
     if (room.takenFrom) {
       // The former host repeats itself until it hears that we have the room.
@@ -223,6 +230,8 @@ export class HostRoom implements Room {
     if (this.ended) return
     if (this.room.handover) return this.sendRoom()
     this.repeatOffer()
+    // In case the timer is running slow, as it does when this tab is in the background.
+    this.closeTake()
     const before = this.online.size
     for (const [id, at] of this.lastSeen) {
       if (this.now() - at <= OFFLINE_AFTER || !this.online.delete(id)) continue
@@ -451,14 +460,39 @@ export class HostRoom implements Room {
       if (err instanceof IllegalMove) return action.type === 'done' ? '' : err.message
       throw err
     }
+    this.afterPlay()
+    return null
+  }
+
+  private afterPlay(): void {
     this.restartWait()
-    const durak = this.room.game.over?.durak
+    this.timeTake()
+    const durak = this.room.game!.over?.durak
     if (durak) {
       const loser = this.member(durak)!
       loser.losses++
       this.room.durak = loser.name
     }
-    return null
+  }
+
+  /** Starts the countdown when someone begins taking the table. Cards added meanwhile don't extend it. */
+  private timeTake(): void {
+    if (!this.room.game?.taking) {
+      this.takeEnds = undefined
+    } else if (this.takeEnds === undefined) {
+      this.takeEnds = this.now() + TAKE_COUNTDOWN
+      // A little over, because timers can fire a touch early.
+      setTimeout(() => this.closeTake(), TAKE_COUNTDOWN + TAKE_GRACE + 10)
+    }
+  }
+
+  /** Ends the round if the countdown has run out. */
+  private closeTake(): void {
+    if (this.ended || this.room.handover || this.takeEnds === undefined) return
+    if (this.now() < this.takeEnds + TAKE_GRACE) return
+    this.room.game = endTake(this.room.game!)
+    this.afterPlay()
+    this.commit()
   }
 
   private commit(): void {
@@ -492,6 +526,7 @@ export class HostRoom implements Room {
         losses: m.losses,
       })),
       ...(game && { game: viewFor(game, id) }),
+      ...(this.takeEnds !== undefined && { takeLeft: Math.max(0, this.takeEnds - this.now()) }),
       ...(durak && { durak }),
     }
   }

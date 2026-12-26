@@ -23,6 +23,11 @@ export function statusLine(
   const defender = nameOf(view.defender)
   const open = unbeaten(view.table).length
 
+  if (view.taking) {
+    if (options.role === 'defend') return 'You are taking the cards. The others can still add to them.'
+    if (options.attacks.size > 0) return `${defender} is taking the cards. Quick, you can add a ${rankList(view)}.`
+    return `${defender} is taking the cards.`
+  }
   if (options.role === 'defend') {
     if (view.table.length === 0) return `${attacker} is about to attack you.`
     if (selected && options.bounces.has(selected)) {

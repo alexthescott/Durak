@@ -3,7 +3,7 @@ import { botMove } from '../src/engine/bot'
 import { cleanCode, isCode, loadIdentity, newCode, newIdentity, roomSecret } from '../src/net/crypto'
 import type { RoomSecret } from '../src/net/crypto'
 import { GuestRoom } from '../src/net/guest'
-import { HostRoom, STALLED_AFTER, newRoom } from '../src/net/host'
+import { HostRoom, STALLED_AFTER, TAKE_COUNTDOWN, TAKE_GRACE, newRoom } from '../src/net/host'
 import type { SavedRoom } from '../src/net/host'
 import { BOT_NAMES, botName } from '../src/net/names'
 import { cleanName } from '../src/net/protocol'
@@ -449,6 +449,74 @@ describe('rooms', () => {
     expect(host.view.durak).toBe('Ann')
     host.toLobby()
     expect(host.view.durak).toBeUndefined()
+  })
+
+  it('counts down for everyone when a defender takes, and lets a tie go to the attacker', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    const b = await makeGuest('Bob')
+    await settle()
+    host.start()
+    const inner = host as unknown as { room: SavedRoom }
+    inner.room.game = {
+      ...inner.room.game!, deck: [], trumpCard: 'Hearts2', attacker: host.me, defender: a.guest.me, table: [],
+      players: [
+        { id: host.me, hand: ['Clubs9', 'Clubs8'], done: false },
+        { id: a.guest.me, hand: ['Clubs3', 'Clubs4', 'Clubs5', 'Clubs6'], done: false },
+        { id: b.guest.me, hand: ['Spades9', 'Diamonds9', 'Spades2'], done: false },
+      ],
+    }
+    host.act({ type: 'attack', bout: 1, card: 'Clubs9', defender: a.guest.me })
+    await settle()
+    const start = clock
+    a.guest.act({ type: 'take', bout: 1 })
+    await settle()
+    for (const r of [host, a.guest, b.guest]) {
+      expect(r.view!.game!.taking).toBe(true)
+      expect(r.takeEnds).toBe(start + TAKE_COUNTDOWN)
+    }
+
+    // Adding a card doesn't buy more time.
+    clock = start + 2000
+    b.guest.act({ type: 'attack', bout: 1, card: 'Spades9', defender: a.guest.me })
+    await settle()
+    expect(a.guest.view!.game!.table).toHaveLength(2)
+    expect(a.guest.takeEnds).toBe(start + TAKE_COUNTDOWN)
+
+    // Played as time ran out, and a moment on the way.
+    clock = start + TAKE_COUNTDOWN + TAKE_GRACE - 1
+    host.tick()
+    b.guest.act({ type: 'attack', bout: 1, card: 'Diamonds9', defender: a.guest.me })
+    await settle()
+    expect(host.view.game!.table).toHaveLength(3)
+
+    clock++
+    host.tick()
+    await settle()
+    expect(a.guest.view!.game!.last).toMatchObject({ kind: 'taken', cards: ['Clubs9', 'Spades9', 'Diamonds9'] })
+    expect(a.guest.view!.game!.hand).toHaveLength(7)
+    for (const r of [host, a.guest, b.guest]) expect(r.takeEnds).toBeUndefined()
+  })
+
+  it('starts the countdown again if the host reloads during it', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await settle()
+    host.start()
+    await settle()
+    const { attacker, defender } = host.view.game!
+    const seat = (id: string) => (id === host.me ? host : a.guest)
+    seat(attacker).act({ type: 'attack', bout: 1, card: seat(attacker).view!.game!.hand[0]!, defender })
+    await settle()
+    seat(defender).act({ type: 'take', bout: 1 })
+    await settle()
+    clock += 60_000
+    const again = await makeHost(saved!)
+    expect(again.host.view.game!.taking).toBe(true)
+    expect(again.host.takeEnds).toBe(clock + TAKE_COUNTDOWN)
+    clock += TAKE_COUNTDOWN + TAKE_GRACE
+    again.host.tick()
+    expect(again.host.view.game!.bout).toBe(2)
   })
 
   it('ignores junk on the topic', async () => {

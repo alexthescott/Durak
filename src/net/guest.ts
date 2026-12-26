@@ -13,6 +13,7 @@ export class GuestRoom implements Room {
   readonly isHost = false
   readonly me: string
   view: RoomView | null = null
+  takeEnds: number | undefined
   onChange = () => {}
   onError: (message: string) => void = () => {}
   /** The host left and this browser hosts the room from now on. `from` is their public key. */
@@ -98,6 +99,11 @@ export class GuestRoom implements Room {
     switch (message.t) {
       case 'state':
         if (this.pending && message.acked >= this.pending.n) this.pending = undefined
+        // A repeat of what we already have may be late, so it can't tell us how much time is left.
+        if (!this.view || message.view.rev > this.view.rev) {
+          const { takeLeft } = message.view
+          this.takeEnds = takeLeft === undefined ? undefined : this.now() + takeLeft
+        }
         if (!this.view || message.view.rev >= this.view.rev) this.view = message.view
         this.introduced ||= !first && message.view.members.some((m) => m.id === this.me && m.online && !m.bot)
         // Now that we know the host's key, say hello again in a way that proves who we are.

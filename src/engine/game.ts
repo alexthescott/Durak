@@ -54,6 +54,11 @@ export interface Game {
   table: TablePair[]
   /** Players who got rid of all their cards, first out first. */
   finished: string[]
+  /**
+   * The defender has given up, but the others may still add cards for them to pick up. The bout ends
+   * once nobody can or wants to, or when whoever keeps the time calls `endTake`.
+   */
+  taking?: true
   last?: BoutResult
   /**
    * How many bouts in a row have only moved cards from hand to hand: the table was taken and nobody
@@ -163,6 +168,7 @@ export function play(before: Game, id: string, action: Action): Game {
   const me = player(game, id)
   const defender = player(game, game.defender)
   const trump = trumpOf(game)
+  if (game.taking && id === game.defender) throw new IllegalMove('You are already taking the cards')
 
   switch (action.type) {
     case 'attack': {
@@ -221,8 +227,8 @@ export function play(before: Game, id: string, action: Action): Game {
     case 'take': {
       if (id !== game.defender) throw new IllegalMove('You are not defending')
       if (unbeaten(game.table).length === 0) throw new IllegalMove('There is nothing to take')
-      endBout(game, 'taken')
-      return game
+      game.taking = true
+      break
     }
     case 'done': {
       if (id === game.defender) throw new IllegalMove('You are defending')
@@ -237,10 +243,21 @@ export function play(before: Game, id: string, action: Action): Game {
       throw new IllegalMove('Unknown move')
   }
 
-  if (unbeaten(game.table).length === 0) {
-    const canAdd = game.players.some((p) => p.id !== game.defender && p.hand.length > 0 && !p.done)
+  // This asks who is still in it, not who holds a card that fits: ending early for want of one would
+  // tell everybody so.
+  const canAdd = game.players.some((p) => p.id !== game.defender && p.hand.length > 0 && !p.done)
+  if (game.taking) {
+    if (!canAdd || roomForAttacks(game.table, defender.hand.length) < 1) endBout(game, 'taken')
+  } else if (unbeaten(game.table).length === 0) {
     if (!canAdd || defender.hand.length === 0) endBout(game, 'beaten')
   }
+  return game
+}
+
+/** Time is up for adding cards to a table that is being taken. The input is never modified. */
+export function endTake(before: Game): Game {
+  const game = structuredClone(before)
+  if (game.taking) endBout(game, 'taken')
   return game
 }
 
@@ -272,6 +289,7 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   else game.discard.push(...cards)
   game.last = { kind, defender: defender.id, cards }
   game.table = []
+  delete game.taking
   game.bout++
   reopen(game)
   const undrawn = game.deck.length

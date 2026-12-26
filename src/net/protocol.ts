@@ -27,6 +27,11 @@ export interface RoomView {
   /** The host's choice of table, shared by everyone. */
   theme: ThemeId
   game?: GameView
+  /**
+   * Milliseconds left to add cards to a table that is being taken, when this was sent. Not a time of
+   * day, because people's clocks don't agree.
+   */
+  takeLeft?: number
   /** Name of whoever lost the game just finished. They may have left since. */
   durak?: string
 }
@@ -111,6 +116,8 @@ export interface Room {
   readonly isHost: boolean
   readonly view: RoomView | null
   readonly status: RoomStatus
+  /** When the time to add cards to a table being taken runs out, by this browser's clock. */
+  readonly takeEnds: number | undefined
   act(action: Action): void
   /** Takes your seat back from the computer. */
   back(): void
