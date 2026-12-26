@@ -1,16 +1,52 @@
-import { strength, suitOf } from './cards'
-import type { Card } from './cards'
+import { cryptoRandomInt, strength, suitOf } from './cards'
+import type { Card, RandomInt } from './cards'
 import { tableRanks, trumpOf, unbeaten } from './game'
 import type { Action } from './game'
 import { optionsFor } from './view'
-import type { GameView } from './view'
+import type { GameView, Options } from './view'
+
+/** How well the computer plays, weakest first. */
+export const LEVELS = { beginner: 'Beginner', easy: 'Easy', medium: 'Medium', hard: 'Hard' } as const
+export type Level = keyof typeof LEVELS
+export const LEVEL_IDS = Object.keys(LEVELS) as Level[]
+export const asLevel = (value: unknown): Level => LEVEL_IDS.find((id) => id === value) ?? 'medium'
+
+/** Out of 100 moves, how many are made without thinking. */
+const SLIPS: Record<Level, number> = { beginner: 60, easy: 30, medium: 12, hard: 0 }
+
+/**
+ * Picks a move for a computer player, or null if there is nothing to do. Weaker levels play like
+ * the strongest one, except that now and then they slip up. Half of a defender's slips are picking
+ * up cards they may well have been able to beat. The rest are any legal move at random, such as
+ * wasting a trump or missing a chance to add a card.
+ */
+export function botMove(view: GameView, id: string, level: Level = 'hard', random: RandomInt = cryptoRandomInt): Action | null {
+  if (random(100) < SLIPS[level]) {
+    const options = optionsFor(view, id)
+    if (options.canTake && random(2) === 0) return { type: 'take', bout: view.bout }
+    const moves = legalMoves(view, options)
+    return moves.length > 0 ? moves[random(moves.length)]! : null
+  }
+  return bestMove(view, id)
+}
+
+/** Every move `options` allows. */
+export function legalMoves(view: GameView, options: Options): Action[] {
+  const { bout, defender } = view
+  const out: Action[] = [...options.attacks].map((card) => ({ type: 'attack', bout, card, defender }))
+  for (const [card, targets] of options.defences) for (const target of targets) out.push({ type: 'defend', bout, card, target })
+  for (const [card, seats] of options.bounces) for (const to of seats) out.push({ type: 'bounce', bout, card, to })
+  if (options.canTake) out.push({ type: 'take', bout })
+  if (options.canDone) out.push({ type: 'done', bout, ranks: tableRanks(view.table).size, defender })
+  return out
+}
 
 /**
  * Picks a move using only what a human in that seat could see, or null if there is nothing to do.
  * Plays its cheapest legal card and holds trumps back until the deck runs out. Bouncing can cost
  * the next attack, so it only does that to save a trump or to avoid taking.
  */
-export function botMove(view: GameView, id: string): Action | null {
+function bestMove(view: GameView, id: string): Action | null {
   const options = optionsFor(view, id)
   const { bout } = view
   const trump = trumpOf(view)

@@ -4,7 +4,8 @@ import type { Card, RandomInt } from '../src/engine/cards'
 import { IllegalMove, newGame, play, tableRanks } from '../src/engine/game'
 import type { Action, Game } from '../src/engine/game'
 import { optionsFor, viewFor } from '../src/engine/view'
-import { botMove } from '../src/engine/bot'
+import { LEVEL_IDS, asLevel, botMove, legalMoves } from '../src/engine/bot'
+import type { Level } from '../src/engine/bot'
 
 /** Small seeded generator so failures can be replayed. */
 function seeded(seed: number): RandomInt {
@@ -310,17 +311,55 @@ describe('the end', () => {
 })
 
 /** Every legal action for every player, from their views alone. */
-function legalMoves(g: Game): [string, Action][] {
+function everyMove(g: Game): [string, Action][] {
   return g.players.flatMap(({ id }) => {
-    const o = optionsFor(viewFor(g, id), id)
-    const out: [string, Action][] = [...o.attacks].map((c) => [id, attack(c, g.bout, g.defender)])
-    for (const [c, targets] of o.defences) for (const t of targets) out.push([id, defend(c, t, g.bout)])
-    for (const [c, targets] of o.bounces) for (const to of targets) out.push([id, bounce(c, to, g.bout)])
-    if (o.canTake) out.push([id, take(g.bout)])
-    if (o.canDone) out.push([id, done(g)])
-    return out
+    const view = viewFor(g, id)
+    return legalMoves(view, optionsFor(view, id)).map((move): [string, Action] => [id, move])
   })
 }
+
+/** Plays a game out between computers, `level` in seat a and the strongest in the others. */
+function botGame(n: number, level: Level, random: RandomInt): Game {
+  let g = newGame([...'abcdef'].slice(0, n), random)
+  for (let i = 0; i < 3000 && !g.over; i++) {
+    const [id, move] = g.players
+      .map((p) => [p.id, botMove(viewFor(g, p.id), p.id, p.id === 'a' ? level : 'hard', random)] as const)
+      .find(([, m]) => m)!
+    g = play(g, id, move!)
+  }
+  return g
+}
+
+describe('levels', () => {
+  it('fall back to medium when missing or unknown', () => {
+    expect(['easy', 'grandmaster', undefined].map(asLevel)).toEqual(['easy', 'medium', 'medium'])
+  })
+
+  it('lose more often the lower they are', () => {
+    const lost = LEVEL_IDS.map((level, i) => {
+      const random = seeded(i + 1)
+      return Array.from({ length: 300 }, () => botGame(2, level, random)).filter((g) => g.over!.durak === 'a').length
+    })
+    expect(lost).toEqual([...lost].sort((a, b) => b - a))
+    expect(lost[0]! - lost.at(-1)!).toBeGreaterThan(75)
+  })
+
+  it('sometimes pick up an attack they could beat, but never at the top', () => {
+    const g = play(setup([['Clubs5', 'Clubs6'], ['Clubs9', 'Clubs10', 'Clubs11'], ['Spades6']]), 'a', attack('Clubs5'))
+    const taken = LEVEL_IDS.map((level, i) => {
+      const random = seeded(i + 1)
+      return Array.from({ length: 1000 }, () => botMove(viewFor(g, 'b'), 'b', level, random)!).filter((m) => m.type === 'take').length
+    })
+    expect(taken).toEqual([...taken].sort((a, b) => b - a))
+    expect(taken[2]).toBeGreaterThan(0)
+    expect(taken[3]).toBe(0)
+  })
+
+  it.each(LEVEL_IDS)('%s has nothing to do when it is not involved', (level) => {
+    const g = setup([['Clubs5'], ['Clubs9'], ['Spades6']])
+    for (let i = 0; i < 50; i++) expect(botMove(viewFor(g, 'c'), 'c', level)).toBeNull()
+  })
+})
 
 function checkInvariants(g: Game): void {
   const all = [...g.deck, ...g.discard, ...g.players.flatMap((p) => p.hand)]
@@ -334,7 +373,7 @@ describe('whole games', () => {
       const random = seeded(seed * 10 + n)
       let g = newGame([...'abcdef'].slice(0, n), random)
       for (let i = 0; i < 3000 && !g.over; i++) {
-        const moves = legalMoves(g)
+        const moves = everyMove(g)
         expect(moves.length).toBeGreaterThan(0)
         g = play(g, ...moves[random(moves.length)]!)
         checkInvariants(g)

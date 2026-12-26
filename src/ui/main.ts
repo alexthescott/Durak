@@ -1,5 +1,6 @@
 import '@fontsource-variable/podkova'
 import './style.css'
+import { LEVELS, LEVEL_IDS, asLevel } from '../engine/bot'
 import { cardName, rankShort, rankOf, suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import { MAX_PLAYERS, MIN_PLAYERS, tableRanks, unbeaten } from '../engine/game'
@@ -75,26 +76,41 @@ function applyTheme(theme: ThemeId): void {
   table.setTheme(theme)
 }
 
-/** The host's choice of table. Everyone in the room sees it change. */
-function themePicker(host: HostRoom, prefix: string): HTMLElement {
-  return h('div', { class: 'themes', role: 'group', 'aria-label': 'Table' },
-    ...THEME_IDS.map((id) =>
+/** A row of buttons, one of which is chosen. */
+function picker<T extends string>(
+  label: string, prefix: string, ids: readonly T[], chosen: T, choose: (id: T) => void, content: (id: T) => (Node | string)[],
+): HTMLElement {
+  return h('div', { class: 'picker', role: 'group', 'aria-label': label },
+    ...ids.map((id) =>
       h('button', {
         id: `${prefix}-${id}`,
         type: 'button',
-        'aria-pressed': String(host.view.theme === id),
+        'aria-pressed': String(id === chosen),
         onclick: () => {
-          localStorage.setItem('durak:theme', id)
-          host.setTheme(id)
+          choose(id)
           // The dialog isn't redrawn with the room, so move its marker by hand.
-          for (const other of THEME_IDS) {
+          for (const other of ids) {
             document.getElementById(`${prefix}-${other}`)?.setAttribute('aria-pressed', String(other === id))
           }
         },
-      }, h('span', { class: `swatch ${id}` }), THEMES[id]),
+      }, ...content(id)),
     ),
   )
 }
+
+/** The host's choice of table. Everyone in the room sees it change. */
+const themePicker = (host: HostRoom, prefix: string): HTMLElement =>
+  picker('Table', prefix, THEME_IDS, host.view.theme, (id) => {
+    localStorage.setItem('durak:theme', id)
+    host.setTheme(id)
+  }, (id) => [h('span', { class: `swatch ${id}` }), THEMES[id]])
+
+/** How well all the computer players play. */
+const levelPicker = (host: HostRoom, prefix: string): HTMLElement =>
+  picker('Computer players', prefix, LEVEL_IDS, host.level, (id) => {
+    localStorage.setItem('durak:level', id)
+    host.setLevel(id)
+  }, (id) => [LEVELS[id]])
 
 // --- Front page ---------------------------------------------------------------------------------
 
@@ -129,7 +145,7 @@ function showHome(message = ''): void {
   }
   const host = () => {
     const who = named()
-    if (who) void enter(() => hostRoom(who, asTheme(localStorage.getItem('durak:theme'))))
+    if (who) void enter(() => hostRoom(who, asTheme(localStorage.getItem('durak:theme')), asLevel(localStorage.getItem('durak:level'))))
   }
 
   const nameField = h('label', { class: 'field' }, h('span', {}, 'Your name'), name)
@@ -284,6 +300,7 @@ function showLobby(): void {
             host && m.id !== me && h('button', { id: `remove-${m.id}`, class: 'quiet', onclick: () => host.remove(m.id) }, 'Remove'),
           )),
       ),
+      host?.hasBots && h('div', { class: 'levels' }, h('span', { class: 'hint' }, 'Computer players'), levelPicker(host, 'level')),
       host && themePicker(host, 'theme'),
       host
         ? h('div', { class: 'row' },
@@ -479,7 +496,7 @@ function placeLabels(): void {
 
 // --- Dialogs ------------------------------------------------------------------------------------
 
-function openDialog(...content: (Node | string | false | null)[]): void {
+function openDialog(...content: (Node | string | false | null | undefined)[]): void {
   render(dialog, ...content, h('button', { class: 'primary', onclick: () => dialog.close() }, 'Close'))
   dialog.showModal()
 }
@@ -491,6 +508,8 @@ function showMenu(): void {
     h('h2', {}, `Room ${room!.code}`),
     host && h('h3', {}, 'Table'),
     host && themePicker(host, 'menu-theme'),
+    host?.hasBots && h('h3', {}, 'Computer players'),
+    host?.hasBots && levelPicker(host, 'menu-level'),
     others.length > 0 && h('ul', { class: 'people' },
       ...others.map((m) => h('li', {}, h('span', {}, m.name),
         h('button', { class: 'quiet', onclick: () => { host?.remove(m.id); dialog.close() } }, 'Remove')))),

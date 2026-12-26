@@ -97,9 +97,11 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 .people li > :nth-child(2):not(button) { flex: 1; }
 .people li > button { margin-left: auto; min-height: 40px; }
 .people .away > span:first-child { opacity: 0.5; }
-.themes { display: flex; flex-wrap: wrap; gap: 8px; }
-.themes button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 13px 6px 8px; font-size: 16px; }
-.themes [aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--shade) 70%, #fff); }
+.picker { display: flex; flex-wrap: wrap; gap: 8px; }
+.picker button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 13px 6px; font-size: 16px; }
+.picker button:has(.swatch) { padding-left: 8px; }
+.levels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.picker [aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--shade) 70%, #fff); }
 .swatch { width: 26px; height: 26px; border-radius: 50%; border: 3px solid; flex: none; }
 .swatch.classic { background: #0a6a2a; border-color: #5b3018; }
 .swatch.bar { background: repeating-linear-gradient(#4a2412 0 6px, #381a0c 6px 8px); border-color: #c08a3a; }
@@ -171,6 +173,9 @@ dialog h3 + p { color: var(--soft); }
   .seat { max-width: 104px; }
   .seat .name { font-size: 16px; }
   .share { flex-wrap: wrap; }
+  /* Keeps the levels on one line, so they read as a scale. */
+  .picker:not(:has(.swatch)) { gap: 6px; }
+  .picker:not(:has(.swatch)) button { padding-inline: 9px; }
 }
 @media (max-height: 560px) and (min-aspect-ratio: 9/10) {
   h1 { font-size: 72px; }

@@ -204,6 +204,19 @@ describe('rooms', () => {
     expect((await makeHost(old as SavedRoom)).host.view.theme).toBe('classic')
   })
 
+  it('keeps the level of the computer players over a reload', async () => {
+    const { host } = await makeHost()
+    expect([host.level, host.hasBots]).toEqual(['medium', false])
+    host.addBot()
+    host.setLevel('beginner')
+    const again = (await makeHost(saved!)).host
+    expect([again.level, again.hasBots]).toEqual(['beginner', true])
+    // A save from before levels existed.
+    const old = { ...saved! }
+    delete old.level
+    expect((await makeHost(old)).host.level).toBe('medium')
+  })
+
   it('lets a guest reload back into the same hand', async () => {
     const { host } = await makeHost()
     const id = await newIdentity()

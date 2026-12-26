@@ -1,4 +1,5 @@
-import { botMove } from '../engine/bot'
+import { asLevel, botMove } from '../engine/bot'
+import type { Level } from '../engine/bot'
 import { cryptoRandomInt } from '../engine/cards'
 import { IllegalMove, MAX_PLAYERS, MIN_PLAYERS, newGame, play } from '../engine/game'
 import type { Action, Game } from '../engine/game'
@@ -30,6 +31,8 @@ export interface SavedRoom {
   identity: SavedIdentity
   members: Member[]
   theme: ThemeId
+  /** How well the computer players play. Missing in rooms saved before it could be chosen. */
+  level?: Level
   game?: Game
   rev: number
 }
@@ -37,9 +40,9 @@ export interface SavedRoom {
 const OFFLINE_AFTER = 14_000
 const BOT_NAMES = ['Boris', 'Galina', 'Misha', 'Olga', 'Yuri']
 
-export function newRoom(code: string, identity: SavedIdentity, name: string, theme: ThemeId = 'classic'): SavedRoom {
+export function newRoom(code: string, identity: SavedIdentity, name: string, theme: ThemeId = 'classic', level: Level = asLevel(null)): SavedRoom {
   const host = { id: identity.id, name: cleanName(name) || 'Host', pub: identity.pub, bot: false, losses: 0, acked: 0 }
-  return { code, identity, members: [host], theme, rev: 0 }
+  return { code, identity, members: [host], theme, level, rev: 0 }
 }
 
 /** The room's referee. Holds the only full copy of the game and tells each player their part. */
@@ -79,6 +82,13 @@ export class HostRoom implements Room {
     return this.relay.connected() ? 'joined' : 'offline'
   }
 
+  get level(): Level {
+    return asLevel(this.room.level)
+  }
+  get hasBots(): boolean {
+    return this.room.members.some((m) => !m.pub)
+  }
+
   private get playing(): boolean {
     return this.room.game !== undefined && !this.room.game.over
   }
@@ -105,6 +115,13 @@ export class HostRoom implements Room {
   setTheme(theme: ThemeId): void {
     if (theme === this.room.theme) return
     this.room.theme = theme
+    this.commit()
+  }
+
+  /** Can change in the middle of a game, and counts from the next move. */
+  setLevel(level: Level): void {
+    if (level === this.level) return
+    this.room.level = level
     this.commit()
   }
 
@@ -152,7 +169,8 @@ export class HostRoom implements Room {
     const { game } = this.room
     if (!game || game.over) return
     for (const m of this.room.members) {
-      const move = m.bot && botMove(viewFor(game, m.id), m.id)
+      // Someone who dropped out gets the best stand-in there is, whatever the level.
+      const move = m.bot && botMove(viewFor(game, m.id), m.id, m.pub ? 'hard' : this.level)
       if (move) {
         this.apply(m.id, move)
         return

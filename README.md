@@ -16,9 +16,11 @@ The host picks the table: Classic, Bar, Picnic, Dining room or Mansion.
 2. Choose **Copy invite link** and send it, or read out the six-character room code.
 3. Pick a table, fill empty seats with computer players if you like, and choose **Deal**.
 
+Computer players come in four levels: Beginner, Easy, Medium and Hard. The lower the level, the more often they slip up by wasting a trump, missing a chance to add a card, or taking cards they could have beaten. The host picks one level for all of them, in the lobby or from the menu during a game.
+
 Click a card to play it. Drag the table to look around. Your seat survives a reload.
 
-The game runs in the host's browser, so the host needs to keep their tab open. If they reload or lose their connection, the game picks up where it was once they are back. If a guest drops out, the host can let the computer play for them until they return.
+The game runs in the host's browser, so the host needs to keep their tab open. If they reload or lose their connection, the game picks up where it was once they are back. If a guest drops out, the host can let the computer play for them until they return. It always plays at the Hard level when standing in for someone.
 
 ## The rules
 

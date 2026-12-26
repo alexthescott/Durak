@@ -5,6 +5,7 @@ import { GuestRoom } from './guest'
 import { HostRoom, newRoom } from './host'
 import type { SavedRoom } from './host'
 import { MqttRelay } from './relay'
+import type { Level } from '../engine/bot'
 import type { ThemeId } from '../themes'
 
 const KEEP_FOR = 2 * 24 * 60 * 60 * 1000
@@ -83,10 +84,10 @@ async function openHost(saved: SavedRoom): Promise<HostRoom> {
   return new HostRoom(saved, secret, identity, new MqttRelay(), (room) => write(hostKey(saved.code), room))
 }
 
-export async function hostRoom(name: string, theme: ThemeId): Promise<HostRoom> {
+export async function hostRoom(name: string, theme: ThemeId, level: Level): Promise<HostRoom> {
   const code = newCode()
   await claim(hostKey(code), false)
-  return openHost(newRoom(code, await newIdentity(), name, theme))
+  return openHost(newRoom(code, await newIdentity(), name, theme, level))
 }
 
 /** Reopens a room this browser was hosting, unless another tab still is. */
