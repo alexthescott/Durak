@@ -45,7 +45,7 @@ const press = (locator) => locator.evaluate((el) => el.click())
 async function move(page) {
   return page.evaluate(() => {
     const find = (sel, test = () => true) => [...document.querySelectorAll(sel)].find(test)
-    const card = find('.keys button[id^=target]') ?? find('.keys button', (b) => b.textContent.endsWith('playable'))
+    const card = find('.keys button[id^=target]') ?? find('[id^=bounce]') ?? find('.keys button', (b) => b.textContent.endsWith('playable'))
     const done = find('#done')
     // Pile on only now and then, or the defender keeps picking up and the game drags on.
     const el = done && Math.random() < 0.8 ? done : (card ?? find('#take') ?? done)

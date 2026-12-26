@@ -129,6 +129,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
   padding: 0 12px;
   min-height: 46px;
 }
+.controls.bouncing { flex-wrap: wrap; gap: 8px 14px; }
 @media (max-aspect-ratio: 9/10) {
   .controls { bottom: calc(clamp(112px, 23.5dvh, 150px) + 30px); }
 }

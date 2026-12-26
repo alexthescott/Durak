@@ -796,7 +796,7 @@ export class TableScene {
     last.cards.forEach((card, i) => {
       if (!this.cards.has(card)) {
         // The deciding card can end the bout before anyone sees it on the table.
-        const from = this.originFor(before.defender)
+        const from = this.originFor(last.defender)
         this.put(card, card, from)
       }
       if (last.kind === 'beaten') this.rename(card, `discard:${before.discard + i}`)
@@ -870,9 +870,11 @@ export class TableScene {
   private shade(): void {
     const { game, options } = this
     if (!game || !options) return
-    const deciding = options.canTake || options.attacks.size > 0
+    // While others are being attacked your hand shows what you could add, even if that is nothing.
+    const contributing = options.role === 'attack' && game.table.length > 0
+    const deciding = options.canTake || options.attacks.size > 0 || contributing
     for (const card of game.hand) {
-      const playable = options.attacks.has(card) || options.defences.has(card)
+      const playable = options.attacks.has(card) || options.defences.has(card) || options.bounces.has(card)
       const front = this.cards.get(card)?.front
       const color = !deciding || playable ? '#ffffff' : '#8d8d99'
       if (front && front.color.getHexString() !== color.slice(1)) this.pictureStale = true

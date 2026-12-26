@@ -30,11 +30,18 @@ To begin, each player is dealt 6 cards. The top card from the deck is flipped an
 ### Defending 
 To defend, a player must play a card which is in the same suit, and a higher value than the attack. Additionally, the defender can defend with an *Uber Card* irrespective of card value. If the *Uber Suit* is ♠, a 10 of ♥ may be defeated by a 2 of ♠. *Uber Card* attacks must be defended by an *Uber Card* of a higher value. 
 
+### Bouncing
+Instead of defending, a player can bounce the attack to the player on their left or their right by adding a card of the same value to it. If a 7 is attacked, the defender can play another 7, and their neighbour must now defend both. The new defender can bounce it again, in either direction, for as long as someone has a matching card.
+
+- A defender can only bounce before they have beaten any card in the attack.
+- The new defender must have at least as many cards as there are attacks on the table, including the one just added.
+- Bouncing counts as an attack. The next time it would be the bouncer's turn to attack, they are skipped and the player on their left attacks instead. They can still contribute to other attacks. Bouncing several times before then still costs only one turn, and so does bouncing and then picking up the table.
+
 ### Contributing
 Any non-defending player can contribute to an attack by playing any card with the same value of cards played on the table. This is to say if a 2 and a 5 have been played, any non-defending player can play their 2's or 5's. Contributers cannot play more cards than the defending player has available in their hand. Any contributed attack must be defended.
 
 ### End of turn
-If the defender is able to defend every card they are attacked with, the table is cleared and sent to a discard pile. If the defender is not able to defend the table, they must pick up the table, forfiting their next attack. Each player must have at least 6 cards at the end of an attack. The attacker picks up cards from the deck first, continuing counterclockwise until every player has enough cards.
+If the defender is able to defend every card they are attacked with, the table is cleared and sent to a discard pile. If the defender is not able to defend the table, they must pick up the table, forfiting their next attack. Each player must have at least 6 cards at the end of an attack. The attacker picks up cards from the deck first, continuing counterclockwise until every player has enough cards, with the defender last. If the attack was bounced, the last player to bounce it counts as the attacker.
 
 ### End Game
 Once all of the cards from the deck are gone, players continue battling untile a single player remains. The final player remaining after the last defence is the durak, or 'fool'. This is to say that every player wins excluding one luckly loser 😁

@@ -4,6 +4,7 @@ import { cardName, rankShort, rankOf, suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import { MAX_PLAYERS, MIN_PLAYERS, tableRanks, unbeaten } from '../engine/game'
 import { optionsFor } from '../engine/view'
+import type { TablePair } from '../engine/game'
 import type { GameView, Options } from '../engine/view'
 import { CODE_LENGTH, cleanCode, isCode } from '../net/crypto'
 import { HostRoom } from '../net/host'
@@ -15,7 +16,7 @@ import { CARD_FONT, SUIT_PATHS } from './art'
 import { h, render } from './dom'
 import { SETTINGS } from './settings'
 import { TableScene } from './table'
-import { boutLine, cardCount, statusLine } from './text'
+import { bounceLine, boutLine, cardCount, statusLine } from './text'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const ui = $('ui')
@@ -26,6 +27,7 @@ let table: TableScene
 let room: Room | null = null
 let selected: Card | null = null
 let lastBout = 0
+let lastBounce: Card | undefined
 let searchingSince = 0
 
 // --- Small pieces -------------------------------------------------------------------------------
@@ -182,6 +184,7 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
   room = opened
   selected = null
   lastBout = room.view?.game?.bout ?? 0
+  lastBounce = latestBounce(room.view?.game)?.attack
   searchingSince = Date.now()
   history.replaceState(null, '', `#${room.code}`)
   room.onChange = update
@@ -299,19 +302,22 @@ function currentOptions(): { game: GameView; options: Options } | null {
   return game ? { game, options: optionsFor(game, room!.me) } : null
 }
 
+const latestBounce = (game?: GameView): TablePair | undefined => game?.table.filter((p) => p.bouncedTo).at(-1)
+
 function playCard(card: Card): void {
   const now = currentOptions()
   if (!now || now.game.over) return
   const { game, options } = now
   const { bout } = game
-  if (options.attacks.has(card)) return room!.act({ type: 'attack', bout, card })
+  if (options.attacks.has(card)) return room!.act({ type: 'attack', bout, card, defender: game.defender })
 
   const targets = options.defences.get(card)
-  if (targets?.length === 1) {
+  const canBounce = options.bounces.has(card)
+  if (targets?.length === 1 && !canBounce) {
     selected = null
     return room!.act({ type: 'defend', bout, card, target: targets[0]! })
   }
-  if (targets) {
+  if (targets || canBounce) {
     selected = selected === card ? null : card
     return update()
   }
@@ -330,15 +336,27 @@ function playOnto(target: Card): void {
   room!.act({ type: 'defend', bout: now.game.bout, card, target })
 }
 
+function bounceTo(to: string): void {
+  const now = currentOptions()
+  if (!selected || !now?.options.bounces.get(selected)?.includes(to)) return
+  const card = selected
+  selected = null
+  room!.act({ type: 'bounce', bout: now.game.bout, card, to })
+}
+
 function showGame(game: GameView): void {
   const { me } = room!
   const options = optionsFor(game, me)
-  if (selected && !options.defences.has(selected)) selected = null
+  if (selected && !options.defences.has(selected) && !options.bounces.has(selected)) selected = null
   table.update(game, me, options, selected)
 
   if (game.over) $('toast').classList.remove('show')
   else if (game.bout > lastBout && lastBout > 0 && game.last) toast(boutLine(game, me, nameOf))
   lastBout = game.bout
+  const bounce = latestBounce(game)
+  const news = bounce && bounce.attack !== lastBounce && bounceLine(bounce, me, nameOf)
+  if (news) toast(news)
+  lastBounce = bounce?.attack
 
   const opening = options.attacks.size > 0 && game.table.length === 0
   const myMove = options.canTake || opening || (options.canDone && options.attacks.size > 0)
@@ -349,16 +367,20 @@ function showGame(game: GameView): void {
 
 function controls(game: GameView, options: Options, myMove: boolean): HTMLElement {
   const { bout } = game
-  return h('section', { class: 'controls' },
+  // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
+  const ways = (selected && options.bounces.get(selected)) || []
+  return h('section', { class: ways.length > 0 ? 'controls bouncing' : 'controls' },
     h('p', { class: myMove ? 'status mine' : 'status', role: 'status' }, statusLine(game, room!.me, options, selected, nameOf)),
-    options.canTake &&
-      h('button', { id: 'take', class: options.defences.size === 0 ? 'primary' : '', onclick: () => room!.act({ type: 'take', bout }) },
+    ...ways.map((id) =>
+      h('button', { id: `bounce-${id}`, class: 'primary', onclick: () => bounceTo(id) }, `Bounce to ${nameOf(id)}`)),
+    options.canTake && ways.length === 0 &&
+      h('button', { id: 'take', class: options.defences.size + options.bounces.size === 0 ? 'primary' : '', onclick: () => room!.act({ type: 'take', bout }) },
         `Take ${cardCount(game.table.length + game.table.length - unbeaten(game.table).length)}`),
     options.canDone &&
       h('button', {
         id: 'done',
         class: options.attacks.size === 0 ? 'primary' : '',
-        onclick: () => room!.act({ type: 'done', bout, ranks: tableRanks(game.table).size }),
+        onclick: () => room!.act({ type: 'done', bout, ranks: tableRanks(game.table).size, defender: game.defender }),
       }, 'Done adding'),
   )
 }
@@ -373,7 +395,7 @@ function handKeys(game: GameView, options: Options): HTMLElement {
   return h('div', { class: 'keys', role: 'group', 'aria-label': 'Your hand' },
     ...targets.map((c) => key(c, `target-${c}`, `Beat the ${cardName(c)}`, () => playOnto(c), false)),
     ...game.hand.map((c) => {
-      const playable = options.attacks.has(c) || options.defences.has(c)
+      const playable = options.attacks.has(c) || options.defences.has(c) || options.bounces.has(c)
       return key(c, `card-${c}`, `${cardName(c)}${playable ? ', playable' : ''}`, () => playCard(c), true)
     }),
   )
@@ -489,8 +511,9 @@ function showRules(): void {
     rule('The deal', 'Everyone gets six cards from a full deck, twos low and aces high. The face-up card under the deck sets the trump suit. Whoever holds the lowest card attacks first.'),
     rule('Attack', 'The attacker plays a card against the player on their left. After that, anyone but the defender can add cards of any rank already on the table, up to the number of cards the defender holds.'),
     rule('Defend', 'Beat each card with a higher one of the same suit, or with any trump. A trump can only be beaten by a higher trump.'),
+    rule('Bounce', 'If you haven’t beaten anything yet, you can add a card of the same rank to push the whole attack to the player on your left or right. They need enough cards to answer all of it, and they can bounce it on again. It counts as your attack, so you miss your next turn to attack.'),
     rule('End of the round', 'Beat everything and the cards are out of the game, and you attack next. If you can’t or won’t, take every card on the table and miss your turn to attack.'),
-    rule('Drawing', 'Everyone then draws back up to six, attacker first and defender last. Once the deck is gone, play on until one player is left.'),
+    rule('Drawing', 'Everyone then draws back up to six, attacker first and defender last. If the attack was bounced, the last to bounce it counts as the attacker. Once the deck is gone, play on until one player is left.'),
   )
 }
 

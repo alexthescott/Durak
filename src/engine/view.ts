@@ -1,6 +1,6 @@
 import { beats, rankOf, suitOf } from './cards'
 import type { Card, Suit } from './cards'
-import { roomForAttacks, tableRanks, unbeaten } from './game'
+import { bounceTargets, roomForAttacks, tableRanks, unbeaten } from './game'
 import type { BoutResult, Game, TablePair } from './game'
 
 export interface PlayerView {
@@ -48,13 +48,17 @@ export interface Options {
   /** Cards that can be played now. For the defender, mapped to the attacks each one beats. */
   attacks: Set<Card>
   defences: Map<Card, Card[]>
+  /** Cards that can bounce the attack, mapped to the players it can go to, left neighbour first. */
+  bounces: Map<Card, string[]>
   canTake: boolean
   canDone: boolean
 }
 
 /** Everything `id` may legally do, worked out from their view alone. */
 export function optionsFor(view: GameView, id: string): Options {
-  const out: Options = { role: 'watch', attacks: new Set(), defences: new Map(), canTake: false, canDone: false }
+  const out: Options = {
+    role: 'watch', attacks: new Set(), defences: new Map(), bounces: new Map(), canTake: false, canDone: false,
+  }
   const me = view.players.find((p) => p.id === id)
   if (!me || view.over || view.hand.length === 0) return out
   const open = unbeaten(view.table)
@@ -63,9 +67,12 @@ export function optionsFor(view: GameView, id: string): Options {
     out.role = 'defend'
     out.canTake = open.length > 0
     const trump: Suit = suitOf(view.trumpCard)
+    const ranks = tableRanks(view.table)
+    const neighbours = bounceTargets(view.players, id, view.table)
     for (const card of view.hand) {
       const targets = open.filter((p) => beats(card, p.attack, trump)).map((p) => p.attack)
       if (targets.length > 0) out.defences.set(card, targets)
+      if (neighbours.length > 0 && ranks.has(rankOf(card))) out.bounces.set(card, neighbours)
     }
     return out
   }

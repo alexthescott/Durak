@@ -4,6 +4,8 @@
  * Play is divided into bouts. In each bout one player opens the attack against the player on
  * their left, anyone else may pile on cards of ranks already on the table, and the bout ends
  * when the defender takes the table or every attack is beaten and nobody wants to add more.
+ * A defender who hasn't beaten anything yet may instead bounce the attack to a neighbour by
+ * adding a card of the same rank, at the price of the next attack that would have been theirs.
  */
 import { beats, fullDeck, rankOf, shuffle, sortHand, strength, suitOf } from './cards'
 import type { Card, RandomInt, Suit } from './cards'
@@ -17,11 +19,15 @@ export interface Player {
   hand: Card[]
   /** Has said they will add nothing more to the current bout. */
   done: boolean
+  /** Has bounced an attack, so they are passed over the next time it is their turn to attack. */
+  bounced?: boolean
 }
 
 export interface TablePair {
   attack: Card
   by: string
+  /** Set when this card was played to bounce the attack: who had to defend from then on. */
+  bouncedTo?: string
   defence?: Card
 }
 
@@ -30,6 +36,8 @@ export interface BoutResult {
   kind: 'beaten' | 'taken'
   defender: string
   cards: Card[]
+  /** Players whose turn to attack was passed over because they had bounced. */
+  skipped?: string[]
 }
 
 export interface Game {
@@ -40,6 +48,7 @@ export interface Game {
   /** Seating order, clockwise. */
   players: Player[]
   bout: number
+  /** Whoever opened the bout, or the last to bounce it. */
   attacker: string
   defender: string
   table: TablePair[]
@@ -52,14 +61,16 @@ export interface Game {
 
 /**
  * Every action names the bout it was meant for, so an action that crosses paths with the end
- * of a bout is rejected instead of being applied to the next one.
+ * of a bout is rejected instead of being applied to the next one. Adding cards, or declining to,
+ * also names the defender, because a bounce can change who that is in the middle of a bout.
  */
 export type Action =
-  | { type: 'attack'; bout: number; card: Card }
+  | { type: 'attack'; bout: number; card: Card; defender: string }
   | { type: 'defend'; bout: number; card: Card; target: Card }
+  | { type: 'bounce'; bout: number; card: Card; to: string }
   | { type: 'take'; bout: number }
   /** `ranks` is how many ranks the player could see; if a new one landed meanwhile, ask again. */
-  | { type: 'done'; bout: number; ranks: number }
+  | { type: 'done'; bout: number; ranks: number; defender: string }
 
 export class IllegalMove extends Error {}
 
@@ -74,6 +85,22 @@ export const unbeaten = (table: readonly TablePair[]): TablePair[] => table.filt
 /** How many more attack cards the defender can be made to face. */
 export const roomForAttacks = (table: readonly TablePair[], defenderCards: number): number =>
   defenderCards - unbeaten(table).length
+
+/**
+ * Who `from` could bounce the attack to, left neighbour first. Players without cards are passed
+ * over, and a neighbour with too few cards to answer the whole attack can't be chosen.
+ */
+export function bounceTargets(
+  seats: readonly { id: string; cards: number }[],
+  from: string,
+  table: readonly TablePair[],
+): string[] {
+  if (table.length === 0 || table.some((p) => p.defence)) return []
+  const at = seats.findIndex((p) => p.id === from)
+  const others = [...seats.slice(at + 1), ...seats.slice(0, at)].filter((p) => p.cards > 0)
+  const neighbours = others.length > 1 ? [others[0]!, others.at(-1)!] : others
+  return neighbours.filter((p) => p.cards > table.length).map((p) => p.id)
+}
 
 export function newGame(ids: readonly string[], random: RandomInt): Game {
   if (ids.length < MIN_PLAYERS || ids.length > MAX_PLAYERS) {
@@ -134,6 +161,7 @@ export function play(before: Game, id: string, action: Action): Game {
   switch (action.type) {
     case 'attack': {
       if (id === game.defender) throw new IllegalMove('You are defending')
+      if (action.defender !== game.defender) throw new IllegalMove('The attack was just bounced')
       requireCard(me, action.card)
       if (game.table.length === 0) {
         if (id !== game.attacker) throw new IllegalMove('Wait for the first attack')
@@ -162,6 +190,27 @@ export function play(before: Game, id: string, action: Action): Game {
       if (newRank) reopen(game)
       break
     }
+    case 'bounce': {
+      if (id !== game.defender) throw new IllegalMove('You are not defending')
+      requireCard(me, action.card)
+      if (game.table.length === 0) throw new IllegalMove('Nobody has attacked yet')
+      if (game.table.some((p) => p.defence)) throw new IllegalMove('You have already started defending')
+      if (!tableRanks(game.table).has(rankOf(action.card))) {
+        throw new IllegalMove('You can only bounce with a card of the same rank')
+      }
+      const seats = game.players.map((p) => ({ id: p.id, cards: p.hand.length }))
+      if (!bounceTargets(seats, id, game.table).includes(action.to)) {
+        throw new IllegalMove('You cannot bounce the attack to them')
+      }
+      discardFromHand(game, me, action.card)
+      game.table.push({ attack: action.card, by: id, bouncedTo: action.to })
+      me.bounced = true
+      game.attacker = id
+      game.defender = action.to
+      // Adding cards against someone else is a new decision.
+      reopen(game)
+      return game
+    }
     case 'take': {
       if (id !== game.defender) throw new IllegalMove('You are not defending')
       if (unbeaten(game.table).length === 0) throw new IllegalMove('There is nothing to take')
@@ -171,6 +220,7 @@ export function play(before: Game, id: string, action: Action): Game {
     case 'done': {
       if (id === game.defender) throw new IllegalMove('You are defending')
       if (game.table.length === 0) throw new IllegalMove('Nobody has attacked yet')
+      if (action.defender !== game.defender) throw new IllegalMove('The attack was just bounced')
       if (action.ranks !== tableRanks(game.table).size) throw new IllegalMove('A new card was just played')
       me.done = true
       break
@@ -229,18 +279,27 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
     game.over = { durak: holding[0]?.id ?? null }
     return
   }
-  // A defender who held attacks next; one who took is skipped.
-  game.attacker =
-    kind === 'beaten' && defender.hand.length > 0 ? defender.id : nextWithCards(game, defender.id)
+  // A defender who held attacks next. One who took misses that turn, which also pays for a bounce.
+  if (kind === 'taken') defender.bounced = false
+  let next = kind === 'beaten' && defender.hand.length > 0 ? defender : player(game, nextWithCards(game, defender.id))
+  const skipped: string[] = []
+  while (next.bounced) {
+    next.bounced = false
+    skipped.push(next.id)
+    next = player(game, nextWithCards(game, next.id))
+  }
+  if (skipped.length > 0) game.last.skipped = skipped
+  game.attacker = next.id
   game.defender = nextWithCards(game, game.attacker)
 }
 
-/** Attacker draws first, then counterclockwise, which leaves the defender last. */
+/** Attacker draws first, then counterclockwise. The defender is always last, even after a bounce to the right. */
 function drawUp(game: Game): void {
   const n = game.players.length
   const start = game.players.findIndex((p) => p.id === game.attacker)
-  for (let i = 0; i < n; i++) {
-    const p = game.players[(start - i + n) % n]!
+  const order = game.players.map((_, i) => game.players[(start - i + n) % n]!)
+  const isDefender = (p: Player) => Number(p.id === game.defender)
+  for (const p of order.sort((a, b) => isDefender(a) - isDefender(b))) {
     while (p.hand.length < HAND_SIZE && game.deck.length > 0) p.hand.push(game.deck.pop()!)
   }
 }

@@ -32,10 +32,11 @@ function setup(hands: Card[][], deck: Card[] = []): Game {
     finished: [],
   }
 }
-const attack = (card: Card, bout = 1): Action => ({ type: 'attack', bout, card })
+const attack = (card: Card, bout = 1, defender = 'b'): Action => ({ type: 'attack', bout, card, defender })
+const bounce = (card: Card, to: string, bout = 1): Action => ({ type: 'bounce', bout, card, to })
 const defend = (card: Card, target: Card, bout = 1): Action => ({ type: 'defend', bout, card, target })
 const take = (bout = 1): Action => ({ type: 'take', bout })
-const done = (g: Game): Action => ({ type: 'done', bout: g.bout, ranks: tableRanks(g.table).size })
+const done = (g: Game): Action => ({ type: 'done', bout: g.bout, ranks: tableRanks(g.table).size, defender: g.defender })
 const run = (g: Game, ...moves: [string, Action | ((g: Game) => Action)][]): Game =>
   moves.reduce((s, [id, a]) => play(s, id, typeof a === 'function' ? a(s) : a), g)
 const hand = (g: Game, id: string) => g.players.find((p) => p.id === id)!.hand
@@ -148,6 +149,145 @@ describe('a bout', () => {
   })
 })
 
+describe('bouncing', () => {
+  const four = () =>
+    setup([
+      ['Clubs5', 'Clubs6', 'Clubs7', 'Clubs8'],
+      ['Diamonds5', 'Diamonds6', 'Diamonds7', 'Diamonds8'],
+      ['Spades5', 'Spades6', 'Spades7', 'Spades8'],
+      ['Hearts5', 'Hearts6', 'Hearts7', 'Hearts8'],
+    ])
+  const seen = (g: Game, id: string) => optionsFor(viewFor(g, id), id)
+
+  it('pushes the whole attack to the left or the right', () => {
+    const g = play(four(), 'a', attack('Clubs5'))
+    expect(seen(g, 'b').bounces).toEqual(new Map([['Diamonds5', ['c', 'a']]]))
+    for (const to of ['c', 'a']) {
+      const g2 = play(g, 'b', bounce('Diamonds5', to))
+      expect([g2.attacker, g2.defender, g2.bout]).toEqual(['b', to, 1])
+      expect(g2.table.map((p) => p.attack)).toEqual(['Clubs5', 'Diamonds5'])
+      expect(seen(g2, to).canTake).toBe(true)
+      expect(seen(g2, 'b').role).toBe('attack')
+    }
+    expect(() => play(g, 'b', bounce('Diamonds5', 'd'))).toThrow(IllegalMove)
+    expect(() => play(g, 'b', bounce('Diamonds5', 'b'))).toThrow(IllegalMove)
+  })
+
+  it('can be bounced on, even straight back', () => {
+    const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', bounce('Spades5', 'b')])
+    expect([g.attacker, g.defender]).toEqual(['c', 'b'])
+    expect(g.table).toHaveLength(3)
+  })
+
+  it('needs a matching card, an attack, and nothing beaten yet', () => {
+    expect(() => play(four(), 'b', bounce('Diamonds5', 'c'))).toThrow(IllegalMove)
+    const g = play(four(), 'a', attack('Clubs5'))
+    expect(() => play(g, 'b', bounce('Diamonds6', 'c'))).toThrow(IllegalMove)
+    expect(() => play(g, 'b', bounce('Spades5', 'c'))).toThrow(IllegalMove)
+    expect(() => play(g, 'c', bounce('Spades5', 'd'))).toThrow(IllegalMove)
+    const g2 = run(
+      setup([['Clubs5', 'Clubs6'], ['Clubs9', 'Diamonds5', 'Diamonds9'], ['Spades5', 'Spades6', 'Spades7']]),
+      ['a', attack('Clubs5')],
+      ['b', defend('Clubs9', 'Clubs5')],
+    )
+    expect(() => play(g2, 'b', bounce('Diamonds5', 'c'))).toThrow('already started')
+    expect(seen(g2, 'b').bounces.size).toBe(0)
+  })
+
+  it('needs a neighbour with enough cards, passing over anyone who has none', () => {
+    const g = play(setup([['Clubs5'], ['Diamonds5', 'Clubs9'], ['Spades6'], ['Spades7', 'Spades8']]), 'a', attack('Clubs5'))
+    // c has one card for two attacks, and a has none left, so right means d.
+    expect(seen(g, 'b').bounces).toEqual(new Map([['Diamonds5', ['d']]]))
+    expect(() => play(g, 'b', bounce('Diamonds5', 'c'))).toThrow(IllegalMove)
+  })
+
+  it('names the only opponent once when two play', () => {
+    const g = play(setup([['Clubs5', 'Clubs6', 'Clubs7'], ['Diamonds5', 'Clubs9']]), 'a', attack('Clubs5'))
+    expect(seen(g, 'b').bounces.get('Diamonds5')).toEqual(['a'])
+  })
+
+  it('rejects cards and passes that were meant for the previous defender', () => {
+    const g = play(four(), 'a', attack('Clubs5'))
+    const stale = done(g)
+    const g2 = run(g, ['d', stale], ['b', bounce('Diamonds5', 'c')])
+    expect(g2.players[3]!.done).toBe(false)
+    expect(() => play(g2, 'd', stale)).toThrow('just bounced')
+    expect(() => play(g2, 'd', attack('Hearts5'))).toThrow('just bounced')
+    expect(play(g2, 'd', attack('Hearts5', 1, 'c')).table).toHaveLength(3)
+  })
+
+  it('costs the bouncer their next attack, whenever that comes', () => {
+    // b bounces right to a, who takes, so b would attack next.
+    const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')], ['a', take()])
+    expect(g.last!.skipped).toEqual(['b'])
+    expect([g.attacker, g.defender]).toEqual(['c', 'd'])
+    expect(g.players[1]!.bounced).toBe(false)
+
+    // b bounces left to c, who takes. d attacks a, who takes, and only then is b passed over.
+    let later = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', take()])
+    expect(later.last!.skipped).toBeUndefined()
+    expect([later.attacker, later.defender]).toEqual(['d', 'a'])
+    later = run(later, ['d', attack('Hearts8', 2, 'a')], ['a', take(2)])
+    expect(later.last!.skipped).toEqual(['b'])
+    expect([later.attacker, later.defender]).toEqual(['c', 'd'])
+  })
+
+  it('costs a turn even after holding the attack yourself', () => {
+    const g = run(
+      setup([
+        ['Clubs5', 'Clubs6', 'Clubs7'],
+        ['Diamonds5', 'Clubs9', 'Diamonds9', 'Spades9', 'Spades10'],
+        ['Spades5', 'Spades6', 'Spades7'],
+      ]),
+      ['a', attack('Clubs5')],
+      ['b', bounce('Diamonds5', 'c')],
+      ['c', bounce('Spades5', 'b')],
+      ['b', defend('Clubs9', 'Clubs5')],
+      ['b', defend('Diamonds9', 'Diamonds5')],
+      ['b', defend('Spades9', 'Spades5')],
+      ['a', done],
+      ['c', done],
+    )
+    // Both b and c bounced, so it goes past them to a.
+    expect(g.last).toMatchObject({ kind: 'beaten', defender: 'b', skipped: ['b', 'c'] })
+    expect([g.attacker, g.defender]).toEqual(['a', 'b'])
+  })
+
+  it('costs one turn, not two, to bounce and then take', () => {
+    const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', bounce('Spades5', 'b')], ['b', take()])
+    expect(g.players[1]!.bounced).toBe(false)
+    expect(g.last!.skipped).toEqual(['c'])
+    expect(g.attacker).toBe('d')
+  })
+
+  it('lets a player go out by bouncing their last card', () => {
+    const g = run(
+      setup([['Clubs5', 'Clubs6'], ['Diamonds5'], ['Spades6', 'Spades7']]),
+      ['a', attack('Clubs5')],
+      ['b', bounce('Diamonds5', 'c')],
+    )
+    expect(g.finished).toEqual(['b'])
+    expect(play(g, 'c', take()).attacker).toBe('a')
+  })
+
+  it('draws the bouncer first and the new defender last', () => {
+    const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')])
+    g.deck = ['Hearts2', 'Clubs14', 'Clubs13', 'Clubs12', 'Clubs11']
+    g.players[0]!.hand = []
+    const g2 = play(g, 'a', take())
+    expect(hand(g2, 'b')).toEqual(expect.arrayContaining(['Clubs11', 'Clubs12', 'Clubs13']))
+    expect(hand(g2, 'd')).toEqual(expect.arrayContaining(['Clubs14', 'Hearts2']))
+    expect(hand(g2, 'a').sort()).toEqual(['Clubs5', 'Diamonds5'])
+  })
+
+  it('is used by the computer to save a trump or avoid taking', () => {
+    const g = play(setup([['Clubs5', 'Clubs6'], ['Diamonds5', 'Hearts3'], ['Spades6', 'Spades7', 'Spades8']]), 'a', attack('Clubs5'))
+    expect(botMove(viewFor(g, 'b'), 'b')).toEqual(bounce('Diamonds5', 'c'))
+    const g2 = play(setup([['Clubs5', 'Clubs6'], ['Diamonds5', 'Clubs9'], ['Spades6', 'Spades7']]), 'a', attack('Clubs5'))
+    expect(botMove(viewFor(g2, 'b'), 'b')).toEqual(defend('Clubs9', 'Clubs5'))
+  })
+})
+
 describe('the end', () => {
   it('names the last player holding cards the durak', () => {
     const g = run(setup([['Clubs5'], ['Clubs9', 'Clubs10']]), ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')])
@@ -173,8 +313,9 @@ describe('the end', () => {
 function legalMoves(g: Game): [string, Action][] {
   return g.players.flatMap(({ id }) => {
     const o = optionsFor(viewFor(g, id), id)
-    const out: [string, Action][] = [...o.attacks].map((c) => [id, attack(c, g.bout)])
+    const out: [string, Action][] = [...o.attacks].map((c) => [id, attack(c, g.bout, g.defender)])
     for (const [c, targets] of o.defences) for (const t of targets) out.push([id, defend(c, t, g.bout)])
+    for (const [c, targets] of o.bounces) for (const to of targets) out.push([id, bounce(c, to, g.bout)])
     if (o.canTake) out.push([id, take(g.bout)])
     if (o.canDone) out.push([id, done(g)])
     return out
