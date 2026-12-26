@@ -29,7 +29,7 @@ const view: GameView = {
 }
 
 type Internals = {
-  renderer: WebGLRenderer
+  picture: { renderer: WebGLRenderer }
   draw(): void
   frame: number
   shadowsStale: boolean
@@ -48,7 +48,7 @@ const bench = {
   },
   /** Waits for the GPU: reading a pixel back can't finish before the drawing has. */
   finish(): void {
-    const gl = this.inner.renderer.getContext()
+    const gl = this.inner.picture.renderer.getContext()
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
   },
   halt(): void {
@@ -79,7 +79,7 @@ const bench = {
   },
   /** Draw calls and triangles for one whole frame, every pass included. */
   count(shadows: boolean): { calls: number; triangles: number } {
-    const { info } = this.inner.renderer
+    const { info } = this.inner.picture.renderer
     info.autoReset = false
     info.reset()
     this.frame(shadows)
@@ -94,7 +94,7 @@ const bench = {
   play(ms: number, act?: () => void): { drawn: number; cost: number; worst: number } {
     this.halt()
     const { inner } = this
-    const { info } = inner.renderer
+    const { info } = inner.picture.renderer
     const real = performance.now.bind(performance)
     let clock = real() + 1e5
     performance.now = () => clock
@@ -125,7 +125,7 @@ const bench = {
     return this.play(250, () => this.scene!.hover('Diamonds9'))
   },
   pixels(): Uint8Array {
-    const gl = this.inner.renderer.getContext()
+    const gl = this.inner.picture.renderer.getContext()
     const out = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, out)
@@ -155,8 +155,9 @@ const bench = {
       const part = this.pixels()
       // Same instant again, all of it. Nothing has moved, so only the method differs.
       // (Undrawn sway is under a third of a pixel, but it is still a different view.)
-      const { swayDrawn } = inner as unknown as { swayDrawn: number }
-      Object.assign(inner, { shadowsStale: true, pictureStale: true, swayClock: swayDrawn })
+      const { view } = inner as unknown as { view: { swayClock: number; swayDrawn: number } }
+      view.swayClock = view.swayDrawn
+      Object.assign(inner, { shadowsStale: true, pictureStale: true })
       inner.draw()
       this.halt()
       const whole = this.pixels()
@@ -175,6 +176,44 @@ const bench = {
       out.push({ at: t, visible, max, box })
     }
     return out
+  },
+  /**
+   * Takes the graphics card away and gives it back, as phones do to pages in the background. Says
+   * how many pixels are different afterwards.
+   */
+  async compareRestored(theme: ThemeId): Promise<number> {
+    this.start(theme)
+    this.halt()
+    const { inner } = this
+    let clock = performance.now() + 1e5
+    performance.now = () => clock
+    const settle = () => {
+      for (let i = 0; i < 4; i++) (clock += 1000), inner.draw(), this.halt()
+      // Swaying in between would move the picture.
+      const { view } = inner as unknown as { view: { swayClock: number } }
+      view.swayClock = 0
+      Object.assign(inner, { pictureStale: true })
+      inner.draw()
+      this.halt()
+      return this.pixels()
+    }
+    const before = settle()
+    const canvas = document.querySelector('canvas')!
+    const happens = (type: string) => new Promise((r) => canvas.addEventListener(type, r, { once: true }))
+    const card = inner.picture.renderer.getContext().getExtension('WEBGL_lose_context')!
+    const lost = happens('webglcontextlost')
+    card.loseContext()
+    await lost
+    const restored = happens('webglcontextrestored')
+    // The browser refuses until it has finished telling everyone about the loss.
+    setTimeout(() => card.restoreContext(), 50)
+    await restored
+    const after = settle()
+    let different = 0
+    for (let i = 0; i < before.length; i += 4) {
+      if ([0, 1, 2].some((c) => Math.abs(before[i + c]! - after[i + c]!) > 4)) different++
+    }
+    return different
   },
   /** Plays a card from the hand to the table. */
   playCard(): { drawn: number; cost: number; worst: number } {

@@ -1,0 +1,138 @@
+/** The table, what stands on and under it, and the light that falls on it. */
+import {
+  CatmullRomCurve3, Color, DirectionalLight, ExtrudeGeometry, FogExp2, HemisphereLight, Mesh, Path, PlaneGeometry, Shape,
+  ShapeGeometry, SpotLight, TubeGeometry, Vector3,
+} from 'three'
+import type { Group, MeshStandardMaterial, Object3D, Scene } from 'three'
+import { mergeStill } from './models'
+import type { Setting } from './settings'
+
+/** Throws away a table and frees what it took up on the graphics card. */
+export function clearFurniture(furniture: Group): void {
+  for (const old of [...furniture.children]) {
+    furniture.remove(old)
+    old.traverse((o) => {
+      if (!(o instanceof Mesh)) return
+      o.geometry.dispose()
+      for (const m of [o.material].flat() as MeshStandardMaterial[]) {
+        for (const map of [m.map, m.normalMap, m.bumpMap, m.roughnessMap]) map?.dispose()
+        m.dispose()
+      }
+    })
+  }
+}
+
+/** Builds a table reaching `rx` and `rz` from its middle. `closeUp` gives only an endless top. */
+export function buildFurniture(setting: Setting, rx: number, rz: number, portrait: boolean, closeUp: boolean): Object3D[] {
+  const out: Object3D[] = []
+  const { shape, thickness, height, top, rim, trim = [], floor, border, props } = setting
+  /** The outline of the top, or of something laid `inset` from its edge. */
+  const trace = <T extends Path>(path: T, inset = 0): T => {
+    const [x, z] = [rx - inset, rz - inset]
+    if (closeUp) return path.absellipse(0, 0, 30, 30, 0, Math.PI * 2)
+    if (shape === 'oval') return path.absellipse(0, 0, x, z, 0, Math.PI * 2)
+    const r = Math.max(0.12, 0.35 - inset)
+    path.moveTo(-x + r, -z).lineTo(x - r, -z)
+    path.absarc(x - r, -z + r, r, -Math.PI / 2, 0, false).lineTo(x, z - r)
+    path.absarc(x - r, z - r, r, 0, Math.PI / 2, false).lineTo(-x + r, z)
+    path.absarc(-x + r, z - r, r, Math.PI / 2, Math.PI, false).lineTo(-x, -z + r)
+    return path.absarc(-x + r, -z + r, r, Math.PI, Math.PI * 1.5, false)
+  }
+  const outline = trace(new Shape())
+  // Extruding keeps texture coordinates in table units, so patterns stay to scale at any size.
+  const bevel = Math.min(0.09, thickness / 3)
+  const board = new ExtrudeGeometry(outline, {
+    depth: thickness - bevel * 2, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 5, curveSegments: 72,
+  })
+  board.rotateX(-Math.PI / 2).translate(0, bevel - thickness, 0)
+  const surface = new Mesh(board, top())
+  surface.receiveShadow = surface.castShadow = true
+  // Everything is drawn front to back, so nothing is shaded only to be covered up.
+  surface.renderOrder = 3
+  out.push(surface)
+  if (closeUp) return out
+
+  for (const { material, inset, width } of trim) {
+    const band = trace(new Shape(), inset)
+    band.holes.push(trace(new Path(), inset + width))
+    // A hair above the top: enough to win, too little to see.
+    const strip = new Mesh(new ShapeGeometry(band, 72).rotateX(-Math.PI / 2).translate(0, 0.003, 0), material())
+    strip.receiveShadow = true
+    strip.renderOrder = 2
+    out.push(strip)
+  }
+  if (border) out.push(...mergeStill([border(rx, rz)]))
+  if (rim) {
+    const points = Array.from({ length: 96 }, (_, i) => {
+      const a = (i / 96) * Math.PI * 2
+      return new Vector3(Math.cos(a) * rx, rim.lift, Math.sin(a) * rz)
+    })
+    const material = rim.material()
+    for (const map of [material.map, material.bumpMap]) map?.repeat.set(12, 0.5)
+    material.roughnessMap?.repeat.set(16, 1)
+    const tube = new Mesh(new TubeGeometry(new CatmullRomCurve3(points, true), 192, rim.radius, 18, true), material)
+    tube.castShadow = tube.receiveShadow = true
+    tube.renderOrder = 2
+    out.push(tube)
+  }
+  if (floor) {
+    const side = 90
+    const plane = new PlaneGeometry(side, side).rotateX(-Math.PI / 2)
+    const uv = plane.getAttribute('uv')
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * side, uv.getY(i) * side)
+    const ground = new Mesh(plane, floor())
+    ground.position.y = -height
+    ground.receiveShadow = true
+    ground.renderOrder = 4
+    out.push(ground)
+  }
+  // A phone held upright has no table to spare.
+  if (!portrait) {
+    out.push(...mergeStill(props()))
+  }
+  return out
+}
+
+export class Lights {
+  readonly lamp = new SpotLight()
+  private fill = new DirectionalLight()
+  private rimLight = new DirectionalLight()
+  private sky = new HemisphereLight()
+
+  constructor(private scene: Scene) {
+    const { lamp, fill, rimLight, sky } = this
+    lamp.castShadow = true
+    lamp.decay = 2
+    lamp.shadow.mapSize.set(2048, 2048)
+    lamp.shadow.bias = -0.0005
+    lamp.shadow.normalBias = 0.01
+    lamp.shadow.radius = 5
+    // Comes from behind the player, so the cards in their hand are evenly lit.
+    fill.position.set(1, 9, 9)
+    // From across the table, to pick out far edges.
+    rimLight.position.set(3, 5, -9)
+    scene.add(lamp, lamp.target, fill, rimLight, sky)
+  }
+
+  apply(setting: Setting): void {
+    const { lamp, fill, rimLight, sky } = this
+    lamp.color.set(setting.lamp.color)
+    lamp.intensity = setting.lamp.intensity
+    lamp.angle = setting.lamp.angle
+    lamp.penumbra = setting.lamp.softness
+    lamp.position.set(...setting.lamp.at)
+    lamp.shadow.camera.near = 4
+    lamp.shadow.camera.far = lamp.position.length() * 1.8
+    lamp.shadow.camera.updateProjectionMatrix()
+    fill.color.set(setting.fill[0])
+    fill.intensity = setting.fill[1]
+    rimLight.color.set(setting.rimLight[0])
+    rimLight.intensity = setting.rimLight[1]
+    sky.color.set(setting.sky[0])
+    sky.groundColor.set(setting.sky[1])
+    sky.intensity = setting.sky[2]
+    this.scene.background = new Color(setting.background)
+    this.scene.fog = new FogExp2(setting.background, setting.haze)
+    this.scene.environmentIntensity = setting.reflections
+  }
+}

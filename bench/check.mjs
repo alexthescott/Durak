@@ -1,6 +1,7 @@
 /**
  * Checks that redrawing only the changed part of the picture gives the same picture as redrawing
- * all of it: node bench/check.mjs [theme,theme...]
+ * all of it, and that the picture survives losing the graphics card:
+ * node bench/check.mjs [theme,theme...]
  */
 import { existsSync } from 'node:fs'
 import { createServer } from 'vite'
@@ -28,6 +29,11 @@ await Promise.all(runs.map(async ([theme, phone]) => {
   const largest = Math.max(...worst.map((w) => w.max))
   console.log(`${theme}${phone ? ' on a phone' : ''}`.padEnd(20), ok ? 'same picture' : 'DIFFERENT', `(largest difference ${largest}/255)`)
   for (const w of worst) if (w.visible) console.log(`  ${w.at} ms in: ${w.visible} pixels, within ${w.box}`)
+  await page.reload()
+  await page.waitForSelector('body[ready]')
+  const lost = await page.evaluate((theme) => window.bench.compareRestored(theme), theme)
+  failed ||= lost > 0
+  console.log(''.padEnd(20), lost ? `DIFFERENT after losing the graphics card: ${lost} pixels` : 'same after losing the graphics card')
   await page.close()
 }))
 await browser.close()
