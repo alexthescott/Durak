@@ -1,6 +1,7 @@
 /**
  * Plays a whole game between three real browsers: hosting, joining by link and by code, losing a
- * relay, and reloading both a guest and the host halfway through. Run with `npm run test:e2e`.
+ * relay, turning a phone on its side, reloading both a guest and the host halfway through, and
+ * handing the room to a guest. Run with `npm run test:e2e`.
  */
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -107,6 +108,18 @@ try {
   await opener.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 5)
   log('played a card by clicking it on the table')
 
+  for (const [width, height] of [[844, 390], [390, 844], [568, 320], [560, 400]]) {
+    await kim.setViewportSize({ width, height })
+    // Everything is laid out again in the next frame or two.
+    await kim.waitForFunction(() => {
+      const boxes = [...document.querySelectorAll('.seat, .deck, .controls .status, .controls button, .top button')].map((el) => el.getBoundingClientRect())
+      const inside = (b) => b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight
+      const canvas = document.querySelector('#table').getBoundingClientRect()
+      return boxes.length > 3 && boxes.every(inside) && canvas.width === innerWidth && canvas.height === innerHeight
+    })
+  }
+  log('everything stays on screen when the window changes size or a phone is turned')
+
   await playUntil(everyone, (i) => i >= 6)
   await brokerA.stop()
   log('first relay is down')
@@ -139,13 +152,55 @@ try {
   for (const p of everyone) await p.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 6)
   log('dealt a second game')
 
+  // Whoever opens plays with the keyboard alone, and keeps their place in the hand.
+  let first
+  for (const p of everyone) if ((await p.locator('.keys button', { hasText: 'playable' }).count()) === 6) first = p
+  await first.keyboard.press('Tab')
+  for (let i = 0; i < 12 && !(await first.evaluate(() => document.activeElement.id.startsWith('card-'))); i++) await first.keyboard.press('Tab')
+  const played = await first.evaluate(() => document.activeElement.id)
+  await first.keyboard.press('Enter')
+  await first.waitForFunction((id) => !document.getElementById(id), played)
+  assert.match(await first.evaluate(() => document.activeElement.id), /^card-/)
+  const [name] = played.replace('card-', '').toLowerCase().match(/^[a-z]+/)
+  for (const p of everyone) {
+    await p.waitForSelector('.keys li', { state: 'attached' })
+    assert.match(await p.textContent('.keys li'), new RegExp(`of ${name}, not beaten`))
+    if (p !== first) assert.match(await p.textContent('#spoken'), new RegExp(`played the .* of ${name}\\.`))
+  }
+  log('played a card with the keyboard, and it is put into words for everyone')
+
   await kim.click('#menu')
   await kim.click('#leave')
   await kim.waitForSelector('.home')
   await alex.waitForFunction(() => document.querySelector('#labels').textContent.includes('Kim'))
+
+  const theirs = await cardsOf(alex)
   await alex.click('#menu')
-  await alex.click('#leave')
-  await sam.waitForSelector('text=The host closed the room.')
+  await alex.click('#handover')
+  await alex.click('[id^=heir]')
+  await alex.waitForSelector('text=Sam hosts room')
+  await sam.click('#menu')
+  await sam.waitForSelector('#menu-theme-bar')
+  await sam.click('dialog > button')
+  log('the host left and a guest took over')
+
+  await sam.reload()
+  await sam.waitForSelector('.keys', { state: 'attached' })
+  // Only the part after the # changes, so the page notices and reloads itself.
+  await alex.goto(`${url}#${code}`)
+  await alex.click('text=Join the game')
+  await alex.waitForSelector('.keys', { state: 'attached' })
+  // The computer kept playing for them, so the hand can have changed, but only by a few cards.
+  const kept = (await cardsOf(alex)).filter((c) => theirs.includes(c))
+  assert.ok(kept.length > 0, 'the old host came back to a different hand')
+  await alex.waitForFunction(() => !document.querySelector('.banner'))
+  await playUntil([alex, sam], (i) => i >= 6)
+  log('the new host reloaded, and the old one came back to their seat as a guest')
+
+  await sam.click('#menu')
+  await sam.click('#handover')
+  await sam.click('#leave')
+  await alex.waitForSelector('text=The host closed the room.')
   log('leaving and closing the room work')
 
   assert.ok(wire.length > 50)
