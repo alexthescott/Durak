@@ -1,6 +1,7 @@
 /** Creates, joins and resumes rooms, remembering who this browser is in each. */
 import { loadIdentity, newCode, newIdentity, roomSecret } from './crypto'
 import type { SavedIdentity } from './crypto'
+import type { Relay } from './relay'
 import { GuestRoom } from './guest'
 import { HostRoom, newRoom } from './host'
 import type { SavedRoom } from './host'
@@ -78,11 +79,20 @@ function tryLock(name: string): Promise<boolean> {
   })
 }
 
-async function openHost(saved: SavedRoom): Promise<HostRoom> {
-  sessionStorage.setItem(tabKey(saved.code), 'host')
-  const [secret, identity] = await Promise.all([roomSecret(saved.code), loadIdentity(saved.identity)])
-  return new HostRoom(saved, secret, identity, new MqttRelay(), (room) => write(hostKey(saved.code), room))
+async function openHost(saved: SavedRoom, relay?: Relay): Promise<HostRoom> {
+  const { code } = saved
+  sessionStorage.setItem(tabKey(code), 'host')
+  const [secret, identity] = await Promise.all([roomSecret(code), loadIdentity(saved.identity)])
+  const host: HostRoom = new HostRoom(saved, secret, identity, relay ?? new MqttRelay(), (room) => {
+    write(hostKey(code), room)
+    // Someone else hosts now. Coming back later as a guest should still lead to the same seat.
+    if (!room && host.status === 'handed') write(guestKey(code), [...seatsIn(code), saved.identity])
+  })
+  return host
 }
+
+/** Everyone this browser has been as a guest in a room: one for each tab. */
+const seatsIn = (code: string): SavedIdentity[] => read<SavedIdentity[]>(guestKey(code)) ?? []
 
 export async function hostRoom(name: string, theme: ThemeId, level: Level): Promise<HostRoom> {
   const code = newCode()
@@ -100,26 +110,40 @@ export async function resumeHost(code: string): Promise<HostRoom | null> {
 /** True when this tab was already sitting in the room, so a reload can go straight back in. */
 export const wasSeated = (code: string): boolean => sessionStorage.getItem(tabKey(code)) !== null
 
-export async function joinRoom(code: string, name: string): Promise<GuestRoom> {
-  const known = read<SavedIdentity[]>(guestKey(code)) ?? []
+/** `onPromoted` is called if the host leaves and hands the room to this browser. */
+export async function joinRoom(
+  code: string, name: string, onPromoted: (from: GuestRoom, to: HostRoom) => void,
+): Promise<GuestRoom> {
+  const known = seatsIn(code)
   const mine = sessionStorage.getItem(tabKey(code))
   known.sort((a, b) => Number(b.id === mine) - Number(a.id === mine))
 
-  let saved: SavedIdentity | undefined
+  let found: SavedIdentity | undefined
   for (const candidate of known) {
     if (await claim(`durak:seat:${candidate.id}`, candidate.id === mine)) {
-      saved = candidate
+      found = candidate
       break
     }
   }
-  if (!saved) {
-    saved = await newIdentity()
+  const saved = found ?? (await newIdentity())
+  if (!found) {
     await claim(`durak:seat:${saved.id}`, false)
     write(guestKey(code), [...known, saved])
   }
   sessionStorage.setItem(tabKey(code), saved.id)
   const [secret, identity] = await Promise.all([roomSecret(code), loadIdentity(saved)])
-  return new GuestRoom(code, name, secret, identity, new MqttRelay())
+  const relay = new MqttRelay()
+  const guest = new GuestRoom(code, name, secret, identity, relay)
+  guest.onHandover = (room, takenFrom) => {
+    void (async () => {
+      await claim(hostKey(code), false)
+      const host = await openHost({ ...room, code, identity: saved, takenFrom }, relay)
+      // From here on this seat is the host's, and no other tab may sit in it as a guest.
+      write(guestKey(code), seatsIn(code).filter((s) => s.id !== saved.id))
+      onPromoted(guest, host)
+    })()
+  }
+  return guest
 }
 
 export function forgetSeat(code: string): void {

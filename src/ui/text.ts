@@ -1,4 +1,4 @@
-import { rankShort } from '../engine/cards'
+import { cardName, rankShort } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import { tableRanks, unbeaten } from '../engine/game'
 import type { TablePair } from '../engine/game'
@@ -65,5 +65,27 @@ export function bounceLine(pair: TablePair, me: string, nameOf: (id: string) => 
   if (!pair.bouncedTo || pair.by === me) return null
   return `${nameOf(pair.by)} bounced the attack to ${pair.bouncedTo === me ? 'you' : nameOf(pair.bouncedTo)}`
 }
+
+/**
+ * What was played since `before`, for people who can't see the table. Leaves out their own cards,
+ * and bounces, which `bounceLine` covers.
+ */
+export function playLines(before: GameView | undefined, view: GameView, me: string, nameOf: (id: string) => string): string[] {
+  const old = before?.bout === view.bout ? before.table : []
+  const known = new Map(old.map((p) => [p.attack, p]))
+  const out: string[] = []
+  const { defender } = view
+  for (const p of view.table) {
+    if (!known.has(p.attack) && p.by !== me && !p.bouncedTo) out.push(`${nameOf(p.by)} played the ${cardName(p.attack)}`)
+    if (p.defence && !known.get(p.attack)?.defence && defender !== me) {
+      out.push(`${nameOf(defender)} beat the ${cardName(p.attack)} with the ${cardName(p.defence)}`)
+    }
+  }
+  return out
+}
+
+/** Every attack on the table in words. */
+export const tableLines = (view: GameView): string[] =>
+  view.table.map((p) => (p.defence ? `${cardName(p.attack)}, beaten by the ${cardName(p.defence)}` : `${cardName(p.attack)}, not beaten`))
 
 export const cardCount = (n: number): string => plural(n, 'card')

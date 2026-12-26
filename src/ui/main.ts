@@ -9,15 +9,18 @@ import type { TablePair } from '../engine/game'
 import type { GameView, Options } from '../engine/view'
 import { CODE_LENGTH, cleanCode, isCode } from '../net/crypto'
 import { HostRoom } from '../net/host'
+import type { GuestRoom } from '../net/guest'
 import type { MemberView, Room } from '../net/protocol'
 import { THEMES, THEME_IDS, asTheme } from '../themes'
 import type { ThemeId } from '../themes'
 import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, resumeHost, wasSeated } from '../net/session'
 import { CARD_FONT, SUIT_PATHS } from './art'
+import { allowSound, canShare, isOn, keepAwake, nudge, setPref, share } from './device'
+import type { Pref } from './device'
 import { h, render } from './dom'
 import { SETTINGS } from './settings'
 import { TableScene } from './table'
-import { bounceLine, boutLine, cardCount, statusLine } from './text'
+import { bounceLine, boutLine, cardCount, playLines, statusLine, tableLines } from './text'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const ui = $('ui')
@@ -30,6 +33,8 @@ let selected: Card | null = null
 let lastBout = 0
 let lastBounce: Card | undefined
 let searchingSince = 0
+let lastGame: GameView | undefined
+let wasMyMove = false
 
 // --- Small pieces -------------------------------------------------------------------------------
 
@@ -40,6 +45,13 @@ function toast(message: string): void {
   el.classList.add('show')
   clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => el.classList.remove('show'), 2600)
+}
+
+/** Tells screen readers what happened. The element stays put, because they only notice changes to it. */
+function speak(...lines: (string | false)[]): void {
+  const said = lines.filter(Boolean).map((l) => (/[.?!]$/.test(l as string) ? l : `${l}.`)).join(' ')
+  const el = $('spoken')
+  if (el.textContent !== said) el.textContent = said
 }
 
 function suitIcon(card: Card): Element {
@@ -69,6 +81,17 @@ async function copyInvite(code: string): Promise<void> {
     window.prompt('Copy this link', inviteLink(code))
   }
 }
+
+/** One button to invite people: the share sheet on phones, the clipboard elsewhere. */
+async function invite(code: string): Promise<void> {
+  if (!canShare()) return copyInvite(code)
+  try {
+    await share(inviteLink(code))
+  } catch {
+    await copyInvite(code)
+  }
+}
+const inviteLabel = (): string => (canShare() ? 'Share invite link' : 'Copy invite link')
 
 function applyTheme(theme: ThemeId): void {
   document.documentElement.style.setProperty('--accent', SETTINGS[theme].accent)
@@ -112,11 +135,30 @@ const levelPicker = (host: HostRoom, prefix: string): HTMLElement =>
     host.setLevel(id)
   }, (id) => [LEVELS[id]])
 
+function toggle(pref: Pref, label: string): HTMLElement {
+  return h('label', { class: 'switch' },
+    h('input', {
+      id: `pref-${pref}`, type: 'checkbox', checked: isOn(pref),
+      onchange: (e: Event) => {
+        setPref(pref, (e.target as HTMLInputElement).checked)
+        // So that turning the sound on also shows what it sounds like.
+        if (pref === 'nudge') {
+          allowSound()
+          setTimeout(nudge, 100)
+        }
+        update()
+      },
+    }),
+    h('span', {}, label))
+}
+
 // --- Front page ---------------------------------------------------------------------------------
 
 function showHome(message = ''): void {
   room = null
   selected = null
+  keepAwake(false)
+  speak()
   document.title = 'Durak'
   render(labels)
   applyTheme('classic')
@@ -141,7 +183,7 @@ function showHome(message = ''): void {
   }
   const join = (to: string) => {
     const who = named()
-    if (who) void enter(() => joinRoom(to, who), to)
+    if (who) void enter(() => joinRoom(to, who, promoted), to)
   }
   const host = () => {
     const who = named()
@@ -197,18 +239,32 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
     return showHome('That did not work. Check your connection and try again.')
   }
   if (!opened) return showHome()
-  room = opened
   selected = null
-  lastBout = room.view?.game?.bout ?? 0
-  lastBounce = latestBounce(room.view?.game)?.attack
+  lastGame = undefined
+  wasMyMove = false
+  lastBout = opened.view?.game?.bout ?? 0
+  lastBounce = latestBounce(opened.view?.game)?.attack
   searchingSince = Date.now()
-  history.replaceState(null, '', `#${room.code}`)
+  history.replaceState(null, '', `#${opened.code}`)
+  sitIn(opened)
+}
+
+function sitIn(next: Room): void {
+  room = next
   room.onChange = update
   room.onError = (message) => {
     toast(message)
     update()
   }
   update()
+}
+
+/** The host left and gave us the room. The game carries on where it was. */
+function promoted(from: GuestRoom, to: HostRoom): void {
+  if (room !== from) return to.leave()
+  from.onChange = () => {}
+  sitIn(to)
+  toast('You are the host now. Keep this tab open.')
 }
 
 function leave(): void {
@@ -227,12 +283,14 @@ const nameOf = (id: string): string => member(id)?.name ?? 'Someone'
 function update(): void {
   if (!room) return
   const { status, view } = room
-  if (status === 'full' || status === 'removed' || status === 'closed') {
+  if (status === 'full' || status === 'removed' || status === 'closed' || status === 'handed') {
     const reason = {
       full: `Room ${room.code} already has ${MAX_PLAYERS} players.`,
       removed: 'The host removed you from the room.',
       closed: 'The host closed the room.',
+      handed: `${room instanceof HostRoom ? room.handingTo : 'Someone else'} hosts room ${room.code} now. Your seat is there if you come back.`,
     }[status]
+    if (dialog.open) dialog.close()
     forgetSeat(room.code)
     room.onChange = () => {}
     room.leave()
@@ -240,7 +298,10 @@ function update(): void {
     return showHome(reason)
   }
   if (!view) return showSearching()
+  // The game runs in the host's browser, and a phone that locks itself would stop it for everyone.
+  keepAwake(room.isHost)
   applyTheme(asTheme(view.theme))
+  if (room instanceof HostRoom && room.handingTo) return showHandingOver(room.handingTo)
   if (view.game) showGame(view.game)
   else showLobby()
 }
@@ -262,10 +323,25 @@ function showSearching(): void {
   )
 }
 
+function showHandingOver(name: string): void {
+  render(labels)
+  speak(`Handing the room to ${name}`)
+  render(ui,
+    h('section', { class: 'panel' },
+      h('p', { class: 'big' }, `Handing the room to ${name}`),
+      h('p', {}, `Keep this tab open until ${name} has it. It usually takes a second.`),
+      h('button', { id: 'close', class: 'danger', onclick: leave }, 'Close the room instead'),
+    ),
+  )
+}
+
 /** Shown on top of whatever else is on screen while the connection is down. */
 function connectionNotice(): HTMLElement | false {
-  const { status } = room!
-  if (status === 'joined') return false
+  const { status, me } = room!
+  if (status === 'joined') {
+    return member(me)?.bot === true && h('p', { class: 'banner', role: 'alert' }, 'The computer is playing for you. ',
+      h('button', { id: 'back', onclick: () => room!.back() }, 'Take over'))
+  }
   return h('p', { class: 'banner', role: 'alert' },
     status === 'offline' ? 'You are offline. Reconnecting.' : 'Lost the host. The game continues when they are back.')
 }
@@ -278,8 +354,24 @@ function topBar(withCode = true): HTMLElement {
   )
 }
 
+/** People the host sent away, in case that was a mistake. */
+const removedPeople = (host: HostRoom): HTMLElement[] =>
+  host.removed.map(({ id, name }) =>
+    h('li', { class: 'away' },
+      h('span', {}, name),
+      h('span', { class: 'hint' }, 'removed'),
+      h('button', { id: `forgive-${id}`, class: 'quiet', onclick: (e) => {
+        host.forgive(id)
+        // The menu isn't redrawn with the room.
+        ;(e.target as HTMLElement).closest('li')?.remove()
+        toast(`${name} can use the invite link again`)
+      } }, 'Let back in')))
+
 function showLobby(): void {
   const { view, me, code } = room!
+  speak()
+  lastGame = undefined
+  wasMyMove = false
   const members = view!.members
   const host = room instanceof HostRoom ? room : null
   document.title = 'Durak'
@@ -290,7 +382,7 @@ function showLobby(): void {
     h('section', { class: 'panel lobby' },
       h('div', { class: 'share' },
         h('div', {}, h('span', { class: 'hint' }, 'Room code'), h('p', { class: 'roomcode' }, code)),
-        h('button', { id: 'copy', class: members.length < 2 ? 'primary' : '', onclick: () => void copyInvite(code) }, 'Copy invite link'),
+        h('button', { id: 'copy', class: members.length < 2 ? 'primary' : '', onclick: () => void invite(code) }, inviteLabel()),
       ),
       h('ul', { class: 'people' },
         ...members.map((m) =>
@@ -299,6 +391,7 @@ function showLobby(): void {
             h('span', { class: 'hint' }, [m.id === me && 'you', m.host && 'host', m.bot && 'computer', !m.online && 'offline'].filter(Boolean).join(', ')),
             host && m.id !== me && h('button', { id: `remove-${m.id}`, class: 'quiet', onclick: () => host.remove(m.id) }, 'Remove'),
           )),
+        ...(host ? removedPeople(host) : []),
       ),
       host?.hasBots && h('div', { class: 'levels' }, h('span', { class: 'hint' }, 'Computer players'), levelPicker(host, 'level')),
       host && themePicker(host, 'theme'),
@@ -378,8 +471,39 @@ function showGame(game: GameView): void {
   const opening = options.attacks.size > 0 && game.table.length === 0
   const myMove = options.canTake || opening || (options.canDone && options.attacks.size > 0)
   document.title = game.over ? 'Game over · Durak' : myMove ? 'Your move · Durak' : 'Durak'
+  // Nobody needs calling to a table where the computer is playing for them.
+  const called = myMove && !member(me)?.bot
+  if (called && !wasMyMove && !game.over) nudge()
+  wasMyMove = called
+  passByItself(options)
+
+  // The toast announces bounces and finished rounds.
+  if (game.over) speak(resultTitle(game))
+  else speak(...playLines(lastGame, game, me, nameOf), statusLine(game, me, options, selected, nameOf))
+  lastGame = game
 
   render(ui, topBar(), connectionNotice(), game.over ? result(game) : controls(game, options, myMove), handKeys(game, options))
+}
+
+let passing = ''
+const passKey = (game: GameView) => [game.bout, game.defender, tableRanks(game.table).size].join()
+
+/**
+ * Passes for players who asked for that, whenever they have nothing to add. It waits a moment that
+ * varies, like someone checking their cards, or the speed would give away what they hold.
+ */
+function passByItself({ canDone, attacks }: Options): void {
+  const wanted = () => isOn('autopass') && !member(room!.me)?.bot
+  if (!canDone || attacks.size > 0 || !wanted()) return
+  const key = passKey(room!.view!.game!)
+  if (key === passing) return
+  passing = key
+  setTimeout(() => {
+    if (passing === key) passing = ''
+    const now = currentOptions()
+    if (!now || passKey(now.game) !== key || !now.options.canDone || !wanted()) return
+    room!.act({ type: 'done', bout: now.game.bout, ranks: tableRanks(now.game.table).size, defender: now.game.defender })
+  }, 1000 + Math.random() * 2000)
 }
 
 function controls(game: GameView, options: Options, myMove: boolean): HTMLElement {
@@ -387,7 +511,7 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
   // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
   const ways = (selected && options.bounces.get(selected)) || []
   return h('section', { class: ways.length > 0 ? 'controls bouncing' : 'controls' },
-    h('p', { class: myMove ? 'status mine' : 'status', role: 'status' }, statusLine(game, room!.me, options, selected, nameOf)),
+    h('p', { class: myMove ? 'status mine' : 'status' }, statusLine(game, room!.me, options, selected, nameOf)),
     ...ways.map((id) =>
       h('button', { id: `bounce-${id}`, class: 'primary', onclick: () => bounceTo(id) }, `Bounce to ${nameOf(id)}`)),
     options.canTake && ways.length === 0 &&
@@ -402,30 +526,39 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
   )
 }
 
-/** The hand again as real buttons, for keyboards and screen readers. The 3D cards are aria-hidden. */
+/** The table and hand again as text and real buttons, for keyboards and screen readers. The 3D cards are aria-hidden. */
 function handKeys(game: GameView, options: Options): HTMLElement {
   const targets = (selected && options.defences.get(selected)) || []
   const key = (card: Card, id: string, label: string, act: () => void, lift: boolean) =>
     h('button', {
       id, onclick: act, onfocus: () => lift && table.hover(card), onblur: () => lift && table.hover(null),
     }, label)
-  return h('div', { class: 'keys', role: 'group', 'aria-label': 'Your hand' },
-    ...targets.map((c) => key(c, `target-${c}`, `Beat the ${cardName(c)}`, () => playOnto(c), false)),
-    ...game.hand.map((c) => {
-      const playable = options.attacks.has(c) || options.defences.has(c) || options.bounces.has(c)
-      return key(c, `card-${c}`, `${cardName(c)}${playable ? ', playable' : ''}`, () => playCard(c), true)
-    }),
+  const lines = tableLines(game)
+  return h('div', { class: 'keys' },
+    lines.length > 0 && h('ul', { 'aria-label': 'On the table' }, ...lines.map((line) => h('li', {}, line))),
+    h('div', { role: 'group', 'aria-label': 'Your hand' },
+      ...targets.map((c) => key(c, `target-${c}`, `Beat the ${cardName(c)}`, () => playOnto(c), false)),
+      ...game.hand.map((c) => {
+        const playable = options.attacks.has(c) || options.defences.has(c) || options.bounces.has(c)
+        return key(c, `card-${c}`, `${cardName(c)}${playable ? ', playable' : ''}`, () => playCard(c), true)
+      }),
+    ),
   )
 }
 
-function result(game: GameView): HTMLElement {
-  const { me, view } = room!
+function resultTitle(game: GameView): string {
   const { durak } = game.over!
-  const title = durak === null ? 'A draw. No fool this time.' : durak === me ? 'You are the durak' : `${nameOf(durak)} is the durak`
+  if (durak === null) return 'A draw. No fool this time.'
+  // They may have left since, so the room remembers their name.
+  return durak === room!.me ? 'You are the durak' : `${room!.view!.durak ?? nameOf(durak)} is the durak`
+}
+
+function result(game: GameView): HTMLElement {
+  const { view } = room!
   const losers = view!.members.filter((m) => m.losses > 0).sort((a, b) => b.losses - a.losses)
   const host = room instanceof HostRoom ? room : null
   return h('section', { class: 'panel result' },
-    h('h2', { role: 'status' }, title),
+    h('h2', {}, resultTitle(game)),
     losers.length > 0 && h('p', { class: 'tally' }, 'Times the fool: ', losers.map((m) => `${m.name} ${m.losses}`).join(', ')),
     host
       ? h('div', { class: 'row' },
@@ -472,13 +605,14 @@ function placeLabels(): void {
       : id === game.defender ? 'defending'
       : id === game.attacker && game.table.length === 0 ? 'attacking'
       : p.done ? 'done'
+      : m.stalled ? 'thinking'
       : ''
     return place(
       h('div', { class: `seat ${role}` },
-        h('span', { class: 'name' }, m.name, p && !out ? h('b', { 'aria-label': cardCount(p.cards) }, String(p.cards)) : null),
+        h('span', { class: 'name' }, h('span', {}, m.name), p && !out ? h('b', { 'aria-label': cardCount(p.cards) }, String(p.cards)) : null),
         role && h('span', { class: 'role' }, role),
-        host && !m.online && !m.bot && game && !game.over &&
-          h('button', { onclick: () => host.coverFor(id) }, 'Let the computer play'),
+        host && (!m.online || m.stalled) && !m.bot && game && !game.over &&
+          h('button', { id: `cover-${id}`, onclick: () => host.coverFor(id) }, 'Let the computer play'),
       ),
       () => table.seatOnScreen(id),
     )
@@ -504,21 +638,51 @@ function openDialog(...content: (Node | string | false | null | undefined)[]): v
 function showMenu(): void {
   const host = room instanceof HostRoom ? room : null
   const others = host ? room!.view!.members.filter((m) => m.id !== room!.me) : []
+  const inGame = (id: string) => {
+    const game = room!.view!.game
+    return game && !game.over && game.players.some((p) => p.id === id && p.cards > 0)
+  }
   openDialog(
     h('h2', {}, `Room ${room!.code}`),
     host && h('h3', {}, 'Table'),
     host && themePicker(host, 'menu-theme'),
     host?.hasBots && h('h3', {}, 'Computer players'),
     host?.hasBots && levelPicker(host, 'menu-level'),
-    others.length > 0 && h('ul', { class: 'people' },
+    host && others.length + host.removed.length > 0 && h('h3', {}, 'Players'),
+    host && others.length + host.removed.length > 0 && h('ul', { class: 'people' },
       ...others.map((m) => h('li', {}, h('span', {}, m.name),
-        h('button', { class: 'quiet', onclick: () => { host?.remove(m.id); dialog.close() } }, 'Remove')))),
+        h('div', { class: 'row' },
+          !m.bot && inGame(m.id) &&
+            h('button', { class: 'quiet', onclick: () => { host.coverFor(m.id); dialog.close() } }, 'Let the computer play'),
+          h('button', { class: 'quiet', onclick: () => { host.remove(m.id); dialog.close() } }, 'Remove')))),
+      ...removedPeople(host)),
+    h('h3', {}, 'For you'),
+    h('div', {},
+      toggle('nudge', 'vibrate' in navigator && canShare() ? 'Sound and buzz when it is your turn' : 'Play a sound when it is your turn'),
+      toggle('autopass', 'Pass for me when I have nothing to add')),
     h('div', { class: 'row' },
-      h('button', { onclick: () => void copyInvite(room!.code) }, 'Copy invite link'),
+      h('button', { onclick: () => void invite(room!.code) }, inviteLabel()),
       h('button', { onclick: () => { dialog.close(); showRules() } }, 'How to play'),
-      h('button', { class: 'danger', id: 'leave', onclick: leave }, host ? 'Close the room' : 'Leave the room'),
+      host && host.heirs.length > 0
+        ? h('button', { class: 'danger', id: 'handover', onclick: () => showLeaving(host) }, 'Leave the room')
+        : h('button', { class: 'danger', id: 'leave', onclick: leave }, host ? 'Close the room' : 'Leave the room'),
     ),
-    host !== null && h('p', { class: 'hint' }, 'The game runs in your browser. If you close the room, it ends for everyone.'),
+    host !== null && h('p', { class: 'hint' }, 'The game runs in your browser. Someone else has to take over if you leave.'),
+  )
+}
+
+/** The host is going. Someone else can carry on hosting, or the room closes. */
+function showLeaving(host: HostRoom): void {
+  const { game } = host.view
+  dialog.close()
+  openDialog(
+    h('h2', {}, 'Who hosts when you leave?'),
+    h('p', {}, 'The room carries on in their browser, and the invite link stays the same.',
+      game && !game.over ? ' The computer plays your cards.' : ''),
+    h('div', { class: 'row' },
+      ...host.heirs.map(({ id, name }) =>
+        h('button', { id: `heir-${id}`, onclick: () => { dialog.close(); host.handTo(id) } }, name)),
+      h('button', { class: 'danger', id: 'leave', onclick: leave }, 'Nobody, close the room')),
   )
 }
 
@@ -560,6 +724,8 @@ async function start(): Promise<void> {
     }
   })
   dialog.addEventListener('click', (e) => e.target === dialog && dialog.close())
+  // Browsers stay silent until the player has touched the page.
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, allowSound)
   everySecond(() => {
     room?.tick()
     if (room && !room.view) update()
@@ -575,7 +741,7 @@ async function start(): Promise<void> {
   forgetOldRooms()
   const code = codeInUrl()
   if (code && wasSeated(code)) {
-    await enter(async () => (await resumeHost(code)) ?? (await joinRoom(code, savedName())), code)
+    await enter(async () => (await resumeHost(code)) ?? (await joinRoom(code, savedName(), promoted)), code)
   } else if (code) {
     const resumed = await resumeHost(code)
     if (resumed) await enter(async () => resumed)

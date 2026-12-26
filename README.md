@@ -16,11 +16,17 @@ The host picks the table: Classic, Bar, Picnic, Dining room or Mansion.
 2. Choose **Copy invite link** and send it, or read out the six-character room code.
 3. Pick a table, fill empty seats with computer players if you like, and choose **Deal**.
 
-Computer players come in four levels: Beginner, Easy, Medium and Hard. The lower the level, the more often they slip up by wasting a trump, missing a chance to add a card, or taking cards they could have beaten. The host picks one level for all of them, in the lobby or from the menu during a game.
+Computer players get a name at random from a list of a thousand, and come in four levels: Beginner, Easy, Medium and Hard. The lower the level, the more often they slip up by wasting a trump, missing a chance to add a card, or taking cards they could have beaten. The host picks one level for all of them, in the lobby or from the menu during a game.
 
-Click a card to play it. Drag the table to look around. Your seat survives a reload.
+Click a card to play it. Drag the table to look around. Your seat survives a reload. The menu has two switches just for you: a sound when it is your turn, and passing by itself when you have nothing to add.
 
-The game runs in the host's browser, so the host needs to keep their tab open. If they reload or lose their connection, the game picks up where it was once they are back. If a guest drops out, the host can let the computer play for them until they return. It always plays at the Hard level when standing in for someone.
+Phones work upright or on their side. The whole game can also be played with a keyboard or a screen reader.
+
+The game runs in the host's browser, so the host needs to keep their tab open. If they reload or lose their connection, the game picks up where it was once they are back. If the host has to go, **Leave the room** in the menu lets them hand the room to a guest. The game, the seats and the invite link all stay the same.
+
+If a guest drops out, the host can let the computer play for them until they return. The same goes for someone who is connected but has kept the game waiting for half a minute. They can take over again whenever they like. The computer always plays at the Hard level when standing in for someone.
+
+Someone the host removes can't come back with the invite link unless the host lets them back in. That goes by browser, so it stops a friend rather than someone determined: anyone who still has the room code can join from another one.
 
 ## The rules
 
@@ -58,13 +64,15 @@ GitHub Pages only serves files, so there is no game server. The host's browser i
 
 Browsers find each other through three free public MQTT brokers (EMQX, HiveMQ and Mosquitto). Every message goes through all of them, so one going down does not interrupt a game. The brokers only see encrypted data. The room code is the key to the room, and each player's hand is encrypted again so that only that player can read it. The host's browser does hold every hand, so a host who opens the developer tools could cheat. Play with people you like.
 
+Handing the room over sends the whole game, every hand included, to the next host's browser. That happens in two steps, so there are never two hosts: the guest first confirms they are there, and only then does the old host let go for good. The old host also leaves a sealed note for each of the other guests saying who hosts now. Someone who was offline at the time gets theirs when they are back, and can trust it, because only the old host could have sealed it.
+
 The table is drawn with Three.js: physically based materials, one soft-shadowed lamp, and a touch of bloom on desktop. Shading pixels is almost all of the cost, so it draws nothing while nothing visibly changes, and only the area around a card while one is moving. `npm run bench:check` confirms that gives the same picture as redrawing everything.
 
 | Path | What is there |
 | --- | --- |
 | `src/engine` | Rules, per-player views and the computer player. No network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
-| `src/ui` | The Three.js table and the interface. `settings.ts` defines the themes. |
+| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table and `picture.ts` draws it. `settings.ts` defines the themes. |
 | `bench` | Times the renderer, and checks its shortcuts don't change the picture. |
 | `test`, `e2e` | Unit tests, and a full game between three real browsers. |
 
@@ -76,12 +84,12 @@ npm run dev         # local server
 npm test            # rules and networking
 npm run test:e2e    # needs Chromium: npx playwright install chromium
 npm run bench       # times the renderer on a fixed position
-npm run bench:check # partial redraws match full ones, pixel for pixel
+npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card
 npm run build       # static site in dist/
 ```
 
 To use your own MQTT brokers, set `VITE_BROKERS` to a comma-separated list of `wss://` URLs when building.
 
-Pushing to `master` tests, builds and publishes the site. This needs **Settings → Pages → Source** set to **GitHub Actions** once.
+Pushing to `master` tests, builds and publishes the site. The link preview in `index.html` has its address written out, so change it there if the site moves. This needs **Settings → Pages → Source** set to **GitHub Actions** once.
 
 This began in 2019 as a pygame project. That code is in the git history, and its card art and fonts are still in `Res/`.

@@ -1,7 +1,7 @@
 import type { Action } from '../engine/game'
 import type { Identity, RoomSecret } from './crypto'
 import { Channel, guestTopic, hostTopic } from './protocol'
-import type { GuestMessage, HostMessage, Received, Room, RoomStatus, RoomView } from './protocol'
+import type { GuestMessage, HandedRoom, HostMessage, Received, Room, RoomStatus, RoomView } from './protocol'
 import type { Relay } from './relay'
 
 const PING_EVERY = 4_000
@@ -15,8 +15,13 @@ export class GuestRoom implements Room {
   view: RoomView | null = null
   onChange = () => {}
   onError: (message: string) => void = () => {}
+  /** The host left and this browser hosts the room from now on. `from` is their public key. */
+  onHandover: (room: HandedRoom, from: string) => void = () => {}
   private channel: Channel
   private hostPub: string | undefined
+  /** The host knows who we are for certain, and that we are here. */
+  private introduced = false
+  private promoted = false
   private ended: 'full' | 'removed' | 'closed' | undefined
   private pending: { n: number; action: Action; sentAt: number } | undefined
   private lastHeard = -Infinity
@@ -54,6 +59,10 @@ export class GuestRoom implements Room {
     this.sendPending()
   }
 
+  back(): void {
+    this.send({ t: 'back' })
+  }
+
   leave(): void {
     if (!this.ended) this.send({ t: 'leave' })
     this.ended ??= 'closed'
@@ -61,7 +70,7 @@ export class GuestRoom implements Room {
   }
 
   tick(): void {
-    if (this.ended) return
+    if (this.ended || this.promoted) return
     const now = this.now()
     if (this.pending && now - this.pending.sentAt >= RESEND_AFTER) {
       this.pending.sentAt = now
@@ -71,17 +80,18 @@ export class GuestRoom implements Room {
     this.refresh()
   }
 
-  /** Says hello until the host answers, then checks in with the version we have. */
+  /** Says hello until the host has let us in, then checks in with the version we have. */
   greet(): void {
-    if (this.ended) return
+    if (this.ended || this.promoted) return
     this.lastPing = this.now()
-    if (this.view) this.send({ t: 'ping', rev: this.view.rev })
+    if (this.introduced && this.view) this.send({ t: 'ping', rev: this.view.rev })
     else this.send({ t: 'hello', name: this.name })
   }
 
   private receive({ pub, secure, body }: Received): void {
     // The first to answer is the host for good; nobody else can take over with a different key.
-    if (!secure || this.ended || (this.hostPub && pub !== this.hostPub)) return
+    if (!secure || this.ended || this.promoted || (this.hostPub && pub !== this.hostPub)) return
+    const first = !this.hostPub
     this.hostPub = pub
     this.lastHeard = this.now()
     const message = body as HostMessage
@@ -89,6 +99,9 @@ export class GuestRoom implements Room {
       case 'state':
         if (this.pending && message.acked >= this.pending.n) this.pending = undefined
         if (!this.view || message.view.rev >= this.view.rev) this.view = message.view
+        this.introduced ||= !first && message.view.members.some((m) => m.id === this.me && m.online && !m.bot)
+        // Now that we know the host's key, say hello again in a way that proves who we are.
+        if (first) this.greet()
         this.shown = this.status
         this.onChange()
         if (message.error) this.onError(message.error)
@@ -99,6 +112,17 @@ export class GuestRoom implements Room {
         this.ended = message.t
         break
       case 'pong':
+        break
+      case 'offer':
+        this.send({ t: 'accept' })
+        break
+      case 'handover':
+        this.promoted = true
+        return this.onHandover(message.room, pub)
+      case 'moved':
+        this.hostPub = message.to
+        this.greet()
+        this.sendPending()
         break
     }
     this.refresh()
@@ -114,6 +138,8 @@ export class GuestRoom implements Room {
     if (this.pending) this.send({ t: 'act', n: this.pending.n, action: this.pending.action })
   }
   private send(message: GuestMessage): void {
-    this.channel.send(hostTopic(this.secret), message, message.t === 'hello' ? undefined : this.hostPub)
+    // Only the first hello can go out before the host's key is known.
+    if (!this.hostPub && message.t !== 'hello') return
+    this.channel.send(hostTopic(this.secret), message, this.hostPub)
   }
 }

@@ -2,43 +2,33 @@ import { asLevel, botMove } from '../engine/bot'
 import type { Level } from '../engine/bot'
 import { cryptoRandomInt } from '../engine/cards'
 import { IllegalMove, MAX_PLAYERS, MIN_PLAYERS, newGame, play } from '../engine/game'
-import type { Action, Game } from '../engine/game'
-import { viewFor } from '../engine/view'
+import type { Action } from '../engine/game'
+import { viewFor, waitingOn } from '../engine/view'
 import { asTheme } from '../themes'
 import type { ThemeId } from '../themes'
 import type { Identity, RoomSecret, SavedIdentity } from './crypto'
+import { botName } from './names'
 import { Channel, cleanName, guestTopic, hostTopic } from './protocol'
-import type { GuestMessage, HostMessage, Received, Room, RoomStatus, RoomView } from './protocol'
+import type { GuestMessage, HandedRoom, HostMessage, Member, Received, Room, RoomState, RoomStatus, RoomView } from './protocol'
 import type { Relay } from './relay'
 
-interface Member {
-  id: string
-  name: string
-  /** Missing for computer players. */
-  pub?: string
-  /** The computer is playing this seat. */
-  bot: boolean
-  /** Left for good; the seat goes when the game ends. */
-  gone?: boolean
-  losses: number
-  /** Number of the last action handled, so a resent one isn't played twice. */
-  acked: number
-}
-
 /** Enough to pick the room up again after the host reloads the page. */
-export interface SavedRoom {
+export interface SavedRoom extends RoomState {
   code: string
   identity: SavedIdentity
-  members: Member[]
-  theme: ThemeId
-  /** How well the computer players play. Missing in rooms saved before it could be chosen. */
-  level?: Level
-  game?: Game
-  rev: number
+  /** Who was connected when this browser was handed the room. */
+  online?: string[]
+  /** The former host who handed this browser the room, by public key. */
+  takenFrom?: string
+  /** The room is this guest's now. Nothing changes here any more; they only need to hear about it. */
+  handover?: { id: string; name: string }
 }
 
 const OFFLINE_AFTER = 14_000
-const BOT_NAMES = ['Boris', 'Galina', 'Misha', 'Olga', 'Yuri']
+/** How long the game waits for someone who is connected before the host is offered a stand-in. */
+export const STALLED_AFTER = 30_000
+/** How long a guest gets to say they can take the room over. */
+const OFFER_LASTS = 8_000
 
 export function newRoom(code: string, identity: SavedIdentity, name: string, theme: ThemeId = 'classic', level: Level = asLevel(null)): SavedRoom {
   const host = { id: identity.id, name: cleanName(name) || 'Host', pub: identity.pub, bot: false, losses: 0, acked: 0 }
@@ -54,7 +44,12 @@ export class HostRoom implements Room {
   private channel: Channel
   private lastSeen = new Map<string, number>()
   private online = new Set<string>()
-  private closed = false
+  private stalled = new Set<string>()
+  private lastMove: number
+  /** Someone has been asked to take the room over, but hasn't answered yet. */
+  private offer: { id: string; at: number } | undefined
+  private handed: Promise<HandedRoom> | undefined
+  private ended: 'closed' | 'handed' | undefined
 
   constructor(
     private room: SavedRoom,
@@ -67,8 +62,23 @@ export class HostRoom implements Room {
     this.me = identity.id
     this.channel = new Channel(relay, secret, identity)
     this.channel.listen(hostTopic(secret), (m) => this.receive(m))
+    this.channel.onMisdirected = (from) => this.forwardNotices(from)
     relay.onStatus(() => this.onChange())
+    this.lastMove = now()
+    for (const id of room.online ?? []) {
+      this.online.add(id)
+      this.lastSeen.set(id, now())
+    }
+    delete room.online
     this.commit()
+    if (room.takenFrom) {
+      // The former host repeats itself until it hears that we have the room.
+      this.channel.listen(guestTopic(secret, this.me), ({ pub, secure, body }) => {
+        if (secure && pub === room.takenFrom && (body as HostMessage).t === 'handover') this.confirmTaken()
+      })
+      this.confirmTaken()
+      for (const m of this.guests()) this.forwardNotices(m.id)
+    }
   }
 
   get code(): string {
@@ -78,7 +88,7 @@ export class HostRoom implements Room {
     return this.viewOf(this.me)
   }
   get status(): RoomStatus {
-    if (this.closed) return 'closed'
+    if (this.ended) return this.ended
     return this.relay.connected() ? 'joined' : 'offline'
   }
 
@@ -87,6 +97,18 @@ export class HostRoom implements Room {
   }
   get hasBots(): boolean {
     return this.room.members.some((m) => !m.pub)
+  }
+
+  /** Name of the guest the room is on its way to, if any. */
+  get handingTo(): string | undefined {
+    return this.room.handover?.name ?? (this.offer && this.member(this.offer.id)?.name)
+  }
+  /** Guests who could take the room over. */
+  get heirs(): { id: string; name: string }[] {
+    return this.guests().filter((m) => !m.bot && this.online.has(m.id)).map(({ id, name }) => ({ id, name }))
+  }
+  get removed(): readonly { id: string; name: string }[] {
+    return this.room.removed ?? []
   }
 
   private get playing(): boolean {
@@ -101,6 +123,8 @@ export class HostRoom implements Room {
     const ids = this.room.members.map((m) => m.id)
     if (ids.length < MIN_PLAYERS) return this.onError('You need at least two players')
     this.room.game = newGame(ids, cryptoRandomInt)
+    delete this.room.durak
+    this.restartWait()
     this.commit()
   }
 
@@ -109,6 +133,7 @@ export class HostRoom implements Room {
     if (this.playing) return
     this.room.members = this.room.members.filter((m) => !m.gone)
     delete this.room.game
+    delete this.room.durak
     this.commit()
   }
 
@@ -127,85 +152,210 @@ export class HostRoom implements Room {
 
   addBot(): void {
     if (this.playing || this.room.members.length >= MAX_PLAYERS) return
-    const name = BOT_NAMES.find((n) => !this.room.members.some((m) => m.name === n))!
+    const name = botName(this.room.members.map((m) => m.name), cryptoRandomInt)
     this.room.members.push({ id: `bot-${crypto.randomUUID()}`, name, bot: true, losses: 0, acked: 0 })
     this.commit()
   }
 
-  /** Removes someone. In the middle of a game the computer plays their hand out. */
+  /** Removes someone for good. In the middle of a game the computer plays their hand out. */
   remove(id: string): void {
     const member = this.member(id)
     if (!member || id === this.me) return
-    if (member.pub) this.send(member, { t: 'removed' })
+    if (member.pub) {
+      this.send(member, { t: 'removed' })
+      this.room.removed = [...this.removed.filter((r) => r.id !== id), { id, name: member.name }]
+    }
     this.drop(member)
   }
 
-  /** Lets the computer play for someone who lost their connection, until they return. */
-  coverFor(id: string): void {
-    const member = this.member(id)
-    if (!member || id === this.me || this.online.has(id)) return
-    member.bot = true
+  /** Lets someone who was removed come back, if they open the link again. */
+  forgive(id: string): void {
+    this.room.removed = this.removed.filter((r) => r.id !== id)
     this.commit()
   }
 
+  /**
+   * Lets the computer play for someone. If they lost their connection, until they return. If they
+   * are connected but not playing, until they ask for their seat back.
+   */
+  coverFor(id: string): void {
+    const member = this.member(id)
+    if (!member?.pub || id === this.me || member.bot) return
+    member.bot = true
+    if (this.online.has(id)) member.idle = true
+    this.stalled.delete(id)
+    this.commit()
+  }
+
+  /**
+   * Hands the room to a guest and leaves. This happens in two steps, so that there are never two
+   * hosts: the guest is asked first, and until they answer, nothing has changed. Once they have,
+   * this browser can't go back to hosting. It repeats itself until they confirm.
+   */
+  handTo(id: string): void {
+    if (this.ended || this.room.handover || !this.heirs.some((m) => m.id === id)) return
+    this.offer = { id, at: this.now() }
+    this.send(this.member(id)!, { t: 'offer' })
+    this.onChange()
+  }
+
+  back(): void {}
+
   act(action: Action): void {
+    if (this.room.handover) return
     const error = this.apply(this.me, action)
     if (error) this.onError(error)
   }
 
   leave(): void {
+    if (this.ended) return
     for (const m of this.guests()) this.send(m, { t: 'closed' })
-    this.closed = true
+    this.end('closed')
+  }
+
+  private end(how: 'closed' | 'handed'): void {
+    this.ended = how
     this.save(null)
     void this.channel.flushed().then(() => this.relay.close())
   }
 
   tick(): void {
-    if (this.closed) return
+    if (this.ended) return
+    if (this.room.handover) return this.sendRoom()
+    this.repeatOffer()
     const before = this.online.size
-    for (const [id, at] of this.lastSeen) if (this.now() - at > OFFLINE_AFTER) this.online.delete(id)
-    if (this.online.size !== before) this.commit()
+    for (const [id, at] of this.lastSeen) {
+      if (this.now() - at <= OFFLINE_AFTER || !this.online.delete(id)) continue
+      // Not idle after all, but gone, so coming back is enough to get the seat back.
+      delete this.member(id)?.idle
+    }
+    const stalledChanged = this.findStalled()
+    if (this.online.size !== before || stalledChanged) this.commit()
+    this.moveBots()
+  }
 
-    const { game } = this.room
-    if (!game || game.over) return
+  /**
+   * One card a second, so people can follow. Passing shows nothing new, so every computer with
+   * nothing to add says so at once.
+   */
+  private moveBots(): void {
+    let moved = false
     for (const m of this.room.members) {
+      const { game } = this.room
+      if (!game || game.over) break
       // Someone who dropped out gets the best stand-in there is, whatever the level.
       const move = m.bot && botMove(viewFor(game, m.id), m.id, m.pub ? 'hard' : this.level)
-      if (move) {
-        this.apply(m.id, move)
-        return
-      }
+      if (!move) continue
+      this.move(m.id, move)
+      moved = true
+      if (move.type !== 'done' || this.room.game!.bout !== game.bout) break
+    }
+    if (moved) this.commit()
+  }
+
+  private restartWait(): void {
+    this.lastMove = this.now()
+    this.stalled.clear()
+  }
+
+  /** Notes who has kept the game waiting. Returns true if that changed. */
+  private findStalled(): boolean {
+    const { game } = this.room
+    const slow = game && this.now() - this.lastMove >= STALLED_AFTER ? waitingOn(viewFor(game, this.me)) : []
+    const stalled = slow.filter((id) => id !== this.me && !this.member(id)?.bot && this.online.has(id))
+    const changed = stalled.length !== this.stalled.size || stalled.some((id) => !this.stalled.has(id))
+    this.stalled = new Set(stalled)
+    return changed
+  }
+
+  // --- Handing the room over ------------------------------------------------------------------
+
+  private repeatOffer(): void {
+    if (!this.offer) return
+    const heir = this.member(this.offer.id)
+    if (heir && !heir.gone && this.now() - this.offer.at < OFFER_LASTS) return this.send(heir, { t: 'offer' })
+    this.offer = undefined
+    this.onError(`${heir?.name ?? 'They'} did not answer, so you are still the host`)
+  }
+
+  private handOver(heir: Member): void {
+    this.offer = undefined
+    this.room.handover = { id: heir.id, name: heir.name }
+    this.save(this.room)
+    this.sendRoom()
+    this.onChange()
+  }
+
+  private sendRoom(): void {
+    const heir = this.member(this.room.handover!.id)!
+    this.handed ??= this.packRoom(heir)
+    void this.handed.then((room) => {
+      if (!this.ended) this.send(heir, { t: 'handover', room })
+    })
+  }
+
+  /** The room as the next host gets it: this player gone, and a sealed notice for everyone else. */
+  private async packRoom(heir: Member): Promise<HandedRoom> {
+    const { theme, level, game, durak, removed, rev } = this.room
+    const seated = this.playing && game!.players.some((p) => p.id === this.me)
+    const members = this.room.members.flatMap((m): Member[] =>
+      m.id !== this.me ? [m] : seated ? [{ ...m, bot: true, gone: true }] : [])
+    const others = members.filter((m) => m.pub && m.id !== this.me && m.id !== heir.id)
+    const fresh = others.map(async ({ id, pub }) => ({
+      id,
+      pub: this.member(this.me)!.pub!,
+      box: await this.channel.box(guestTopic(this.secret, id), { t: 'moved', to: heir.pub! } satisfies HostMessage, pub!),
+    }))
+    const known = (this.room.notices ?? []).filter((n) => others.some((m) => m.id === n.id))
+    return {
+      members, theme, rev,
+      ...(level && { level }), ...(game && { game }), ...(durak && { durak }), ...(removed && { removed }),
+      notices: [...known, ...(await Promise.all(fresh))],
+      online: [...this.online].filter((id) => others.some((m) => m.id === id)),
+    }
+  }
+
+  private confirmTaken(): void {
+    this.channel.send(hostTopic(this.secret), { t: 'hosting' } satisfies GuestMessage, this.room.takenFrom)
+  }
+
+  /** Tells a guest who still listens to a former host where the room went. */
+  private forwardNotices(id: string): void {
+    for (const n of this.room.notices ?? []) {
+      if (n.id === id) this.channel.forward(guestTopic(this.secret, id), n.pub, n.box)
     }
   }
 
   // --- Guests ---------------------------------------------------------------------------------
 
   private receive({ from, pub, secure, body }: Received): void {
-    if (this.closed) return
+    if (this.ended) return
     const message = body as GuestMessage
-    let member = this.member(from)
+    const member = this.member(from)
+    if (this.room.handover) {
+      if (secure && message.t === 'hosting' && from === this.room.handover.id) {
+        this.end('handed')
+        this.onChange()
+      }
+      return
+    }
+    const reply = (m: HostMessage) => this.channel.send(guestTopic(this.secret, from), m, pub)
 
     if (message.t === 'hello') {
-      if (!member || member.gone) {
-        if (!member && this.room.members.length >= MAX_PLAYERS) {
-          return this.channel.send(guestTopic(this.secret, from), { t: 'full' } satisfies HostMessage, pub)
-        }
-        if (!member) {
-          member = { id: from, name: '', pub, bot: false, losses: 0, acked: 0 }
-          this.room.members.push(member)
-        }
-        delete member.gone
+      if (this.removed.some((r) => r.id === from)) return reply({ t: 'removed' })
+      if (!member) {
+        if (this.room.members.length >= MAX_PLAYERS) return reply({ t: 'full' })
+        return this.welcome({ id: from, name: '', pub, bot: false, losses: 0, acked: 0 }, message.name)
       }
-      member.name = this.uniqueName(cleanName(message.name) || 'Guest', from)
-      this.markSeen(member)
-      this.commit()
-      return
+      // Anyone in the room could have sent this one. The answer lets the real person say it in private.
+      if (!secure) return this.sendState(member)
+      return this.welcome(member, message.name)
     }
 
     if (!secure) return
     if (!member || member.gone) {
       // Someone the host removed, or a room rebuilt without them: they need to say hello again.
-      return this.channel.send(guestTopic(this.secret, from), { t: 'removed' } satisfies HostMessage, pub)
+      return reply({ t: 'removed' })
     }
     switch (message.t) {
       case 'ping': {
@@ -215,7 +365,7 @@ export class HostRoom implements Room {
         break
       }
       case 'act': {
-        const changed = this.markSeen(member)
+        const changed = this.markSeen(member, true)
         if (!(message.n > member.acked)) return this.sendState(member)
         member.acked = message.n
         const error = this.apply(from, message.action)
@@ -225,18 +375,40 @@ export class HostRoom implements Room {
         }
         break
       }
+      case 'back':
+        if (this.markSeen(member, true)) this.commit()
+        break
       case 'leave':
         this.drop(member)
+        break
+      case 'accept':
+        if (this.offer?.id === from) this.handOver(member)
         break
     }
   }
 
-  /** Returns true if this brought them back. */
-  private markSeen(member: Member): boolean {
+  private welcome(member: Member, name: unknown): void {
+    if (!this.room.members.includes(member)) this.room.members.push(member)
+    delete member.gone
+    member.name = this.uniqueName(cleanName(name) || 'Guest', member.id)
+    this.markSeen(member, true)
+    this.commit()
+  }
+
+  /**
+   * Returns true if this brought them back. Being connected is enough for someone who had dropped
+   * out, but someone who was only idle has to do something themselves (`active`).
+   */
+  private markSeen(member: Member, active = false): boolean {
     this.lastSeen.set(member.id, this.now())
-    const back = !this.online.has(member.id) || member.bot
+    let back = !this.online.has(member.id)
     this.online.add(member.id)
-    member.bot = false
+    if (member.bot && (active || !member.idle)) {
+      member.bot = false
+      delete member.idle
+      this.restartWait()
+      back = true
+    }
     return back
   }
 
@@ -246,6 +418,7 @@ export class HostRoom implements Room {
     if (this.playing && this.room.game!.players.some((p) => p.id === member.id)) {
       member.bot = true
       member.gone = true
+      delete member.idle
     } else {
       this.room.members = this.room.members.filter((m) => m !== member)
     }
@@ -263,6 +436,13 @@ export class HostRoom implements Room {
 
   /** Returns null if the move was made, otherwise what to tell the player (perhaps nothing). */
   private apply(id: string, action: Action): string | null {
+    const error = this.move(id, action)
+    if (error === null) this.commit()
+    return error
+  }
+
+  /** The same, but leaves it to the caller to tell everyone. */
+  private move(id: string, action: Action): string | null {
     if (!this.room.game) return 'The game has not started'
     try {
       this.room.game = play(this.room.game, id, action)
@@ -271,13 +451,18 @@ export class HostRoom implements Room {
       if (err instanceof IllegalMove) return action.type === 'done' ? '' : err.message
       throw err
     }
+    this.restartWait()
     const durak = this.room.game.over?.durak
-    if (durak) this.member(durak)!.losses++
-    this.commit()
+    if (durak) {
+      const loser = this.member(durak)!
+      loser.losses++
+      this.room.durak = loser.name
+    }
     return null
   }
 
   private commit(): void {
+    if (this.room.handover) return this.onChange()
     this.room.rev++
     // Saved before it is sent, so after a reload the host is never behind its guests.
     this.save(this.room)
@@ -293,7 +478,7 @@ export class HostRoom implements Room {
   }
 
   private viewOf(id: string): RoomView {
-    const { members, game, rev } = this.room
+    const { members, game, rev, durak } = this.room
     return {
       rev,
       theme: asTheme(this.room.theme),
@@ -303,9 +488,11 @@ export class HostRoom implements Room {
         host: m.id === this.me,
         online: m.id === this.me || m.bot || this.online.has(m.id),
         bot: m.bot,
+        ...(this.stalled.has(m.id) && { stalled: true }),
         losses: m.losses,
       })),
       ...(game && { game: viewFor(game, id) }),
+      ...(durak && { durak }),
     }
   }
 

@@ -60,6 +60,7 @@ export interface Identity {
   pub: string
   privateKey: CryptoKey
 }
+/** An identity in a form that can be stored. Holds the private key, so it never leaves this browser. */
 export interface SavedIdentity {
   id: string
   pub: string

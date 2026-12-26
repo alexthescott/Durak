@@ -21,6 +21,8 @@ export interface GameView {
   table: TablePair[]
   finished: string[]
   last?: BoutResult
+  /** Bouts in a row that only moved cards from hand to hand. */
+  takes?: number
   over?: { durak: string | null }
   hand: Card[]
 }
@@ -38,9 +40,18 @@ export function viewFor(game: Game, id: string): GameView {
     table: game.table,
     finished: game.finished,
     ...(game.last && { last: game.last }),
+    ...(game.takes && { takes: game.takes }),
     ...(game.over && { over: game.over }),
     hand: game.players.find((p) => p.id === id)?.hand ?? [],
   }
+}
+
+/** Everyone the game can't go on without. Others may have a choice too, but nobody waits for them. */
+export function waitingOn(view: GameView): string[] {
+  if (view.over) return []
+  if (view.table.length === 0) return [view.attacker]
+  if (unbeaten(view.table).length > 0) return [view.defender]
+  return view.players.filter((p) => p.id !== view.defender && p.cards > 0 && !p.done).map((p) => p.id)
 }
 
 export interface Options {

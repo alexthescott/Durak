@@ -11,6 +11,13 @@ export type Level = keyof typeof LEVELS
 export const LEVEL_IDS = Object.keys(LEVELS) as Level[]
 export const asLevel = (value: unknown): Level => LEVEL_IDS.find((id) => id === value) ?? 'medium'
 
+/**
+ * Computers have fixed habits, so near the end they can hand the same cards round in circles. After
+ * this many bouts in a row that only moved cards between hands, they start to vary their play.
+ */
+const STALEMATE = 8
+const STALEMATE_SLIPS = 25
+
 /** Out of 100 moves, how many are made without thinking. */
 const SLIPS: Record<Level, number> = { beginner: 60, easy: 30, medium: 12, hard: 0 }
 
@@ -21,7 +28,8 @@ const SLIPS: Record<Level, number> = { beginner: 60, easy: 30, medium: 12, hard:
  * wasting a trump or missing a chance to add a card.
  */
 export function botMove(view: GameView, id: string, level: Level = 'hard', random: RandomInt = cryptoRandomInt): Action | null {
-  if (random(100) < SLIPS[level]) {
+  const slips = (view.takes ?? 0) < STALEMATE ? SLIPS[level] : Math.max(SLIPS[level], STALEMATE_SLIPS)
+  if (random(100) < slips) {
     const options = optionsFor(view, id)
     if (options.canTake && random(2) === 0) return { type: 'take', bout: view.bout }
     const moves = legalMoves(view, options)

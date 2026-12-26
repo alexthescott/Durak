@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { botMove } from '../src/engine/bot'
 import { cleanCode, isCode, loadIdentity, newCode, newIdentity, roomSecret } from '../src/net/crypto'
 import type { RoomSecret } from '../src/net/crypto'
 import { GuestRoom } from '../src/net/guest'
-import { HostRoom, newRoom } from '../src/net/host'
+import { HostRoom, STALLED_AFTER, newRoom } from '../src/net/host'
 import type { SavedRoom } from '../src/net/host'
+import { BOT_NAMES, botName } from '../src/net/names'
+import { cleanName } from '../src/net/protocol'
 import type { Relay } from '../src/net/relay'
 
 /** An in-memory relay that can lose, repeat and reorder messages like the real ones may. */
@@ -111,6 +113,20 @@ describe('codes', () => {
     for (let i = 0; i < 100; i++) expect(isCode(newCode())).toBe(true)
     expect(cleanCode(' k7q-x2m ')).toBe(code)
     expect(isCode('K7QX2')).toBe(false)
+  })
+})
+
+describe('computer names', () => {
+  it('are plentiful, different, and short enough to show', () => {
+    expect(BOT_NAMES.length).toBe(1000)
+    expect(new Set(BOT_NAMES.map((n) => n.toLowerCase())).size).toBe(1000)
+    for (const n of BOT_NAMES) expect(cleanName(n)).toBe(n)
+  })
+  it('are drawn at random from those nobody in the room has', () => {
+    const [first, second, ...others] = BOT_NAMES
+    expect(botName([], () => 1)).toBe(second)
+    expect(botName([first!.toUpperCase()], () => 0)).toBe(second)
+    expect(botName([first!, ...others], () => 0)).toBe(second)
   })
 })
 
@@ -260,8 +276,6 @@ describe('rooms', () => {
     host.start()
     await settle()
     a.relay.set(false)
-    host.coverFor(a.guest.me)
-    expect(host.view.members[1]!.bot).toBe(false) // still counted as online
     clock += 20_000
     host.tick()
     expect(host.view.members[1]!.online).toBe(false)
@@ -309,6 +323,134 @@ describe('rooms', () => {
     expect(saved).toBeNull()
   })
 
+  it('keeps out someone who was removed, until the host lets them back in', async () => {
+    const { host } = await makeHost()
+    const id = Promise.resolve(await newIdentity())
+    const a = await makeGuest('Ann', id)
+    await settle()
+    host.start()
+    await settle()
+    const { hand } = a.guest.view!.game!
+    host.remove(a.guest.me)
+    await settle()
+    const again = await makeGuest('Ann', id)
+    await settle()
+    expect(again.guest.status).toBe('removed')
+    expect(host.view.members[1]!.bot).toBe(true)
+    // It outlasts a reload too.
+    const reloaded = await makeHost(structuredClone(saved!))
+    expect(reloaded.host.removed).toEqual([{ id: a.guest.me, name: 'Ann' }])
+    reloaded.relay.set(false)
+
+    host.forgive(a.guest.me)
+    const back = await makeGuest('Ann', id)
+    await settle()
+    expect(back.guest.status).toBe('joined')
+    expect(back.guest.view!.game!.hand).toEqual(hand)
+    expect(host.view.members[1]!.bot).toBe(false)
+  })
+
+  it('does not let one guest speak for another', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await makeGuest('Eve')
+    await settle()
+    a.relay.set(false)
+    clock += 20_000
+    host.tick()
+    // Anyone with the room code can seal this, and Ann's public key is no secret in the room.
+    const { pub } = (a.guest as unknown as { channel: { me: { pub: string } } }).channel.me
+    const { seal } = await import('../src/net/crypto')
+    const topic = `${secret.topic}/host`
+    wire.deliver(topic, await seal(secret.key, { id: 'forged', pub, body: { t: 'hello', name: 'Fool' } }, topic))
+    await settle()
+    expect(host.view.members[1]).toMatchObject({ name: 'Ann', online: false })
+  })
+
+  it('lets a returning guest change their name', async () => {
+    const { host } = await makeHost()
+    const id = Promise.resolve(await newIdentity())
+    await makeGuest('Ann', id)
+    await settle()
+    await makeGuest('Anna', id)
+    await settle()
+    expect(host.view.members.map((m) => m.name)).toEqual(['Alex', 'Anna'])
+  })
+
+  it('lets a bot cover for someone idle until they ask for their seat back', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await settle()
+    host.start()
+    // Alex plays until it is up to Ann.
+    for (let move; (move = botMove(host.view.game!, host.me)); ) host.act(move)
+    const wait = async (ms: number) => {
+      for (let t = 0; t < ms; t += 5000) {
+        clock += 5000
+        a.guest.tick()
+        await settle()
+        host.tick()
+      }
+    }
+    await wait(STALLED_AFTER - 5000)
+    expect(host.view.members[1]!.stalled).toBeUndefined()
+    await wait(5000)
+    expect(host.view.members[1]).toMatchObject({ stalled: true, online: true, bot: false })
+    host.coverFor(a.guest.me)
+    expect(host.view.members[1]!.stalled).toBeUndefined()
+    const { bout, table } = host.view.game!
+    await wait(5000)
+    expect([host.view.game!.bout, host.view.game!.table]).not.toEqual([bout, table])
+    expect(host.view.members[1]).toMatchObject({ bot: true, online: true })
+    a.guest.back()
+    await settle()
+    expect(host.view.members[1]!.bot).toBe(false)
+  })
+
+  it('lets every computer pass at once', async () => {
+    const { host } = await makeHost()
+    for (let i = 0; i < 4; i++) host.addBot()
+    host.start()
+    const passes: number[] = []
+    for (let i = 0; i < 3000 && !host.view.game!.over; i++) {
+      const move = botMove(host.view.game!, host.me)
+      if (move) host.act(move)
+      const before = host.view.game!
+      host.tick()
+      const after = host.view.game!
+      if (after.bout !== before.bout) continue
+      passes.push(after.players.filter((p, n) => p.done && !before.players[n]!.done).length)
+    }
+    expect(host.view.game!.over).toBeDefined()
+    expect(Math.max(...passes)).toBeGreaterThan(1)
+  })
+
+  it('remembers who lost after they have left', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await settle()
+    host.start()
+    await settle()
+    // One move from the end: Ann holds two cards and Alex plays their last.
+    const inner = host as unknown as { room: SavedRoom }
+    const { game } = inner.room
+    inner.room.game = {
+      ...game!, deck: [], trumpCard: 'Hearts2', attacker: host.me, defender: a.guest.me, table: [],
+      players: [{ id: host.me, hand: ['Clubs9'], done: false }, { id: a.guest.me, hand: ['Clubs3', 'Clubs4'], done: false }],
+    }
+    host.act({ type: 'attack', bout: 1, card: 'Clubs9', defender: a.guest.me })
+    await settle()
+    a.guest.act({ type: 'take', bout: 1 })
+    await settle()
+    expect(host.view.game!.over).toEqual({ durak: a.guest.me })
+    a.guest.leave()
+    await settle()
+    expect(host.view.members).toHaveLength(1)
+    expect(host.view.durak).toBe('Ann')
+    host.toLobby()
+    expect(host.view.durak).toBeUndefined()
+  })
+
   it('ignores junk on the topic', async () => {
     const { host } = await makeHost()
     wire.deliver(`${secret.topic}/host`, 'not even base64 !!')
@@ -317,5 +459,160 @@ describe('rooms', () => {
     await settle()
     expect(a.guest.status).toBe('joined')
     expect(host.view.members).toHaveLength(2)
+  })
+})
+
+describe('handing the room over', () => {
+  /** Does what session.ts does in a browser: the guest's tab starts hosting. */
+  async function makeHeir(name: string) {
+    const identity = await newIdentity()
+    const made = await makeGuest(name, Promise.resolve(identity))
+    const heir: { guest: GuestRoom; host?: HostRoom; saved?: SavedRoom } = { guest: made.guest }
+    made.guest.onHandover = (room, takenFrom) => {
+      void loadIdentity(identity).then((id) => {
+        heir.host = new HostRoom({ ...room, code, identity, takenFrom }, secret, id, made.relay, (r) => {
+          if (r) heir.saved = structuredClone(r)
+        }, now)
+      })
+    }
+    return { ...made, heir, identity }
+  }
+  const step = async (...rooms: { tick(): void }[]) => {
+    clock += 1000
+    rooms.forEach((r) => r.tick())
+    await settle()
+  }
+
+  it('moves the game, the seats and everyone listening to the new host', async () => {
+    const { host } = await makeHost()
+    const b = await makeHeir('Ben')
+    const c = await makeGuest('Cat')
+    await settle()
+    host.addBot()
+    const bot = host.view.members.at(-1)!.name
+    host.setTheme('bar')
+    host.start()
+    await settle()
+    const hands = [b, c].map((g) => g.guest.view!.game!.hand)
+    expect(host.heirs.map((m) => m.name)).toEqual(['Ben', 'Cat'])
+    host.handTo(b.guest.me)
+    expect(host.handingTo).toBe('Ben')
+    await settle()
+
+    expect(host.status).toBe('handed')
+    expect(saved).toBeNull()
+    const next = b.heir.host!
+    expect(next.view.game!.hand).toEqual(hands[0])
+    expect(c.guest.status).toBe('joined')
+    expect(c.guest.view!.game!.hand).toEqual(hands[1])
+    expect(c.guest.view!.theme).toBe('bar')
+    expect(c.guest.view!.members.map((m) => [m.name, m.host, m.bot, m.online])).toEqual([
+      ['Alex', false, true, true], ['Ben', true, false, true], ['Cat', false, false, true], [bot, false, true, true],
+    ])
+
+    for (let i = 0; i < 3000 && !next.view.game!.over; i++) {
+      for (const room of [next, c.guest]) {
+        const move = botMove(room.view!.game!, room.me)
+        if (move) room.act(move)
+      }
+      await step(next, c.guest)
+    }
+    expect(next.view.game!.over).toBeDefined()
+    next.toLobby()
+    expect(next.view.members.map((m) => m.name)).toEqual(['Ben', 'Cat', bot])
+  }, 60_000)
+
+  it('gets there over a lossy, repeating, reordering relay', async () => {
+    const { host } = await makeHost()
+    const b = await makeHeir('Ben')
+    const c = await makeGuest('Cat')
+    await settle()
+    host.start()
+    await settle()
+    const { hand } = c.guest.view!.game!
+    wire.messy = true
+    wire.loss = 0.5
+    for (let i = 0; i < 300 && (host.status !== 'handed' || !c.guest.view!.members[1]!.host); i++) {
+      if (!host.handingTo) host.handTo(b.guest.me)
+      await step(host, b.heir.host ?? b.guest, c.guest)
+    }
+    expect(host.status).toBe('handed')
+    expect(c.guest.view!.members.map((m) => m.host)).toEqual([false, true, false])
+    expect(c.guest.view!.game!.hand).toEqual(hand)
+  }, 60_000)
+
+  it('changes nothing if the guest never answers', async () => {
+    const { host } = await makeHost()
+    const errors: string[] = []
+    host.onError = (e) => errors.push(e)
+    const b = await makeHeir('Ben')
+    await settle()
+    host.start()
+    b.relay.set(false)
+    host.handTo(b.guest.me)
+    for (let i = 0; i < 9; i++) await step(host)
+    expect(errors).toEqual(['Ben did not answer, so you are still the host'])
+    expect([host.status, host.handingTo]).toEqual(['joined', undefined])
+    expect(b.heir.host).toBeUndefined()
+  })
+
+  it('finishes after the old host reloads halfway, and never has two hosts', async () => {
+    const { host, relay } = await makeHost()
+    const b = await makeHeir('Ben')
+    await settle()
+    host.start()
+    await settle()
+    host.handTo(b.guest.me)
+    // Ben agrees, but the room itself is lost on the way.
+    await vi.waitFor(() => expect(saved!.handover).toBeDefined(), { interval: 0 })
+    b.relay.set(false)
+    await settle()
+    relay.close()
+    const { rev } = saved!
+    const again = (await makeHost(structuredClone(saved!))).host
+    expect(again.handingTo).toBe('Ben')
+    again.act({ type: 'take', bout: 1 })
+    expect(again.view.rev).toBe(rev)
+    b.relay.set(true)
+    await step(again)
+    expect(again.status).toBe('handed')
+    expect(b.heir.host!.view.members.find((m) => m.host)!.name).toBe('Ben')
+  })
+
+  it('finds a guest who was away while it changed hands twice', async () => {
+    const { host } = await makeHost()
+    const b = await makeHeir('Ben')
+    const c = await makeHeir('Cat')
+    const d = await makeGuest('Dan')
+    await settle()
+    host.start()
+    await settle()
+    const { hand } = d.guest.view!.game!
+    d.relay.set(false)
+    host.handTo(b.guest.me)
+    await settle()
+    b.heir.host!.handTo(c.guest.me)
+    await settle()
+    expect(b.heir.host!.status).toBe('handed')
+    d.relay.set(true)
+    await settle()
+    expect(d.guest.status).toBe('joined')
+    expect(d.guest.view!.members.find((m) => m.host)!.name).toBe('Cat')
+    expect(d.guest.view!.game!.hand).toEqual(hand)
+  })
+
+  it('gives the old host their seat back if they return', async () => {
+    const { host } = await makeHost()
+    const { identity } = saved!
+    const b = await makeHeir('Ben')
+    await settle()
+    host.start()
+    const { hand } = host.view.game!
+    host.handTo(b.guest.me)
+    await settle()
+    const back = await makeGuest('Alex', Promise.resolve(identity))
+    await settle()
+    expect(back.guest.view!.game!.hand).toEqual(hand)
+    expect(b.heir.host!.view.members.map((m) => [m.name, m.bot])).toEqual([['Alex', false], ['Ben', false]])
   })
 })

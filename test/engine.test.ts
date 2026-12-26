@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { beats, cryptoRandomInt, fullDeck, rankOf, suitOf } from '../src/engine/cards'
-import type { Card, RandomInt } from '../src/engine/cards'
+import type { Card, RandomInt, Suit } from '../src/engine/cards'
 import { IllegalMove, newGame, play, tableRanks } from '../src/engine/game'
 import type { Action, Game } from '../src/engine/game'
-import { optionsFor, viewFor } from '../src/engine/view'
+import { optionsFor, viewFor, waitingOn } from '../src/engine/view'
 import { LEVEL_IDS, asLevel, botMove, legalMoves } from '../src/engine/bot'
 import type { Level } from '../src/engine/bot'
 
@@ -289,6 +289,18 @@ describe('bouncing', () => {
   })
 })
 
+describe('waiting', () => {
+  it('names only the people the game cannot go on without', () => {
+    let g = setup([['Clubs5', 'Clubs6'], ['Clubs9', 'Clubs10'], ['Spades6', 'Spades5']])
+    expect(waitingOn(viewFor(g, 'c'))).toEqual(['a'])
+    g = play(g, 'a', attack('Clubs5'))
+    expect(waitingOn(viewFor(g, 'c'))).toEqual(['b'])
+    g = play(g, 'b', defend('Clubs9', 'Clubs5'))
+    expect(waitingOn(viewFor(g, 'c'))).toEqual(['a', 'c'])
+    expect(waitingOn(viewFor(play(g, 'a', done(g)), 'c'))).toEqual(['c'])
+  })
+})
+
 describe('the end', () => {
   it('names the last player holding cards the durak', () => {
     const g = run(setup([['Clubs5'], ['Clubs9', 'Clubs10']]), ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')])
@@ -394,6 +406,34 @@ describe('whole games', () => {
       expect(holding).toEqual(g.over!.durak ? [g.over!.durak] : [])
       expect(new Set([...g.finished, ...holding]).size).toBe(n)
     }
+  })
+
+  // From these hands, three computers used to pass the same cards round in circles forever.
+  it.each<[Card[][], Suit]>([
+    [[['Hearts3', 'Hearts13', 'Diamonds13', 'Clubs13', 'Spades3'], ['Diamonds11', 'Diamonds12', 'Spades6'], [], ['Clubs6', 'Diamonds14']], 'Spades'],
+    [[['Spades11', 'Spades12', 'Hearts12', 'Spades13'], [], [], ['Hearts6', 'Spades10', 'Hearts10', 'Clubs10', 'Diamonds6', 'Diamonds10'], ['Clubs12'], []], 'Diamonds'],
+  ])('bots find a way out of a stalemate', (hands, trump) => {
+    for (const attacker of hands.flatMap((h, i) => (h.length > 0 ? ['abcdef'[i]!] : []))) {
+      const start = setup(hands)
+      const others = [...start.players, ...start.players].filter((p) => p.hand.length > 0).map((p) => p.id)
+      let g: Game = { ...start, trumpCard: `${trump}2`, attacker, defender: others[others.indexOf(attacker) + 1]! }
+      const random = seeded(7)
+      for (let i = 0; i < 3000 && !g.over; i++) {
+        const [id, move] = g.players.map((p) => [p.id, botMove(viewFor(g, p.id), p.id, 'hard', random)] as const).find(([, m]) => m)!
+        g = play(g, id, move!)
+      }
+      expect(g.over, `${attacker} attacking`).toBeDefined()
+    }
+  })
+
+  it('counts the bouts that only move cards around', () => {
+    const g = run(setup([['Clubs5', 'Clubs6'], ['Clubs3', 'Clubs4'], ['Spades6', 'Spades7']]), ['a', attack('Clubs5')], ['b', take()])
+    expect(viewFor(g, 'a').takes).toBe(1)
+    const next = run(g, ['c', { type: 'attack', bout: 2, card: 'Spades6', defender: 'a' }], ['a', take(2)])
+    expect(next.takes).toBe(2)
+    // Drawing a card is progress.
+    const drew = run(setup([['Clubs5'], ['Clubs3']], ['Hearts2', 'Spades9']), ['a', attack('Clubs5')], ['b', take()])
+    expect(drew.takes).toBe(0)
   })
 
   it('never shows one player another hand', () => {

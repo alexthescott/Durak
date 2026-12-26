@@ -53,6 +53,12 @@ export interface Game {
   /** Players who got rid of all their cards, first out first. */
   finished: string[]
   last?: BoutResult
+  /**
+   * How many bouts in a row have only moved cards from hand to hand: the table was taken and nobody
+   * drew. A position can only come round again that way, since anything else uses up cards for good.
+   * Missing means none.
+   */
+  takes?: number
   /** Set when the game ends. `durak` is null when the last players went out together. */
   over?: { durak: string | null }
 }
@@ -263,7 +269,9 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   game.table = []
   game.bout++
   reopen(game)
+  const undrawn = game.deck.length
   drawUp(game)
+  game.takes = kind === 'taken' && game.deck.length === undrawn ? (game.takes ?? 0) + 1 : 0
 
   const trump = trumpOf(game)
   for (const p of game.players) {
