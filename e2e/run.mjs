@@ -161,6 +161,8 @@ try {
   await first.keyboard.press('Enter')
   await first.waitForFunction((id) => !document.getElementById(id), played)
   assert.match(await first.evaluate(() => document.activeElement.id), /^card-/)
+  // The relay that is down is tried again every three seconds, which redraws the screen.
+  await first.waitForTimeout(4000)
   const [name] = played.replace('card-', '').toLowerCase().match(/^[a-z]+/)
   for (const p of everyone) {
     await p.waitForSelector('.keys li', { state: 'attached' })

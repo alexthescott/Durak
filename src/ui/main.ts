@@ -34,6 +34,8 @@ let lastBout = 0
 let lastBounce: Card | undefined
 let searchingSince = 0
 let lastGame: GameView | undefined
+/** What was played last, in words. */
+let lastPlays: string[] = []
 let wasMyMove = false
 
 // --- Small pieces -------------------------------------------------------------------------------
@@ -478,8 +480,12 @@ function showGame(game: GameView): void {
   passByItself(options)
 
   // The toast announces bounces and finished rounds.
+  // The screen is also redrawn when nothing was played, which must not cut the last play short.
+  if (lastGame?.bout !== game.bout || JSON.stringify(lastGame.table) !== JSON.stringify(game.table)) {
+    lastPlays = playLines(lastGame, game, me, nameOf)
+  }
   if (game.over) speak(resultTitle(game))
-  else speak(...playLines(lastGame, game, me, nameOf), statusLine(game, me, options, selected, nameOf))
+  else speak(...lastPlays, statusLine(game, me, options, selected, nameOf))
   lastGame = game
 
   render(ui, topBar(), connectionNotice(), game.over ? result(game) : controls(game, options, myMove), handKeys(game, options))
