@@ -13,6 +13,7 @@ import {
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  Path,
   PCFShadowMap,
   PlaneGeometry,
   PerspectiveCamera,
@@ -21,6 +22,7 @@ import {
   Raycaster,
   Scene,
   Shape,
+  ShapeGeometry,
   SpotLight,
   Spherical,
   SRGBColorSpace,
@@ -304,18 +306,20 @@ export class TableScene {
       })
     }
 
-    const { shape, thickness, height, top, rim, floor, props } = this.setting
-    const outline = new Shape()
-    if (this.closeUp) outline.absellipse(0, 0, 30, 30, 0, Math.PI * 2)
-    else if (shape === 'oval') outline.absellipse(0, 0, rx, rz, 0, Math.PI * 2)
-    else {
-      const r = 0.35
-      outline.moveTo(-rx + r, -rz).lineTo(rx - r, -rz)
-      outline.absarc(rx - r, -rz + r, r, -Math.PI / 2, 0, false).lineTo(rx, rz - r)
-      outline.absarc(rx - r, rz - r, r, 0, Math.PI / 2, false).lineTo(-rx + r, rz)
-      outline.absarc(-rx + r, rz - r, r, Math.PI / 2, Math.PI, false).lineTo(-rx, -rz + r)
-      outline.absarc(-rx + r, -rz + r, r, Math.PI, Math.PI * 1.5, false)
+    const { shape, thickness, height, top, rim, trim = [], floor, border, props } = this.setting
+    /** The outline of the top, or of something laid `inset` from its edge. */
+    const trace = <T extends Path>(path: T, inset = 0): T => {
+      const [x, z] = [rx - inset, rz - inset]
+      if (this.closeUp) return path.absellipse(0, 0, 30, 30, 0, Math.PI * 2)
+      if (shape === 'oval') return path.absellipse(0, 0, x, z, 0, Math.PI * 2)
+      const r = Math.max(0.12, 0.35 - inset)
+      path.moveTo(-x + r, -z).lineTo(x - r, -z)
+      path.absarc(x - r, -z + r, r, -Math.PI / 2, 0, false).lineTo(x, z - r)
+      path.absarc(x - r, z - r, r, 0, Math.PI / 2, false).lineTo(-x + r, z)
+      path.absarc(-x + r, z - r, r, Math.PI / 2, Math.PI, false).lineTo(-x, -z + r)
+      return path.absarc(-x + r, -z + r, r, Math.PI, Math.PI * 1.5, false)
     }
+    const outline = trace(new Shape())
     // Extruding keeps texture coordinates in table units, so patterns stay to scale at any size.
     const bevel = Math.min(0.09, thickness / 3)
     const board = new ExtrudeGeometry(outline, {
@@ -329,6 +333,16 @@ export class TableScene {
     this.furniture.add(surface)
     if (this.closeUp) return
 
+    for (const { material, inset, width } of trim) {
+      const band = trace(new Shape(), inset)
+      band.holes.push(trace(new Path(), inset + width))
+      // A hair above the top: enough to win, too little to see.
+      const strip = new Mesh(new ShapeGeometry(band, 72).rotateX(-Math.PI / 2).translate(0, 0.003, 0), material())
+      strip.receiveShadow = true
+      strip.renderOrder = 2
+      this.furniture.add(strip)
+    }
+    if (border) this.furniture.add(...mergeStill([border(rx, rz)]))
     if (rim) {
       const points = Array.from({ length: 96 }, (_, i) => {
         const a = (i / 96) * Math.PI * 2
@@ -355,10 +369,7 @@ export class TableScene {
     }
     // A phone held upright has no table to spare.
     if (!this.portrait) {
-      for (const prop of mergeStill(props())) {
-        prop.renderOrder = 1
-        this.furniture.add(prop)
-      }
+      this.furniture.add(...mergeStill(props()))
     }
   }
 

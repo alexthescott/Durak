@@ -83,7 +83,7 @@ const PIPS: Record<number, [number, number][]> = (() => {
 })()
 
 /** The fool's cap: three horns with bells. Drawn around (0, 0), about 200 wide, brim at the bottom. */
-function foolsCap(ctx: Ctx, body: string, side: string, bell: string): void {
+export function foolsCap(ctx: Ctx, body: string, side: string, bell: string): void {
   ctx.fillStyle = side
   ctx.fill(new Path2D('M-52 52C-62 4-40-22-70-34-88-41-98-26-96-8-122-42-104-78-66-74-26-70-12-30-6 52Z'))
   ctx.fill(new Path2D('M52 52C62 4 40-22 70-34 88-41 98-26 96-8 122-42 104-78 66-74 26-70 12-30 6 52Z'))

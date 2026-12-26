@@ -95,6 +95,7 @@ export function mergeStill(objects: Object3D[]): Mesh[] {
     const mesh = new Mesh(mergeGeometries(parts), like.material)
     mesh.castShadow = like.castShadow
     mesh.receiveShadow = like.receiveShadow
+    mesh.renderOrder = like.renderOrder
     if ((like.material as Material).transparent) {
       // Sorting looks at an object's origin, so put it back in the middle of the object.
       const centre = like.getWorldPosition(new Vector3())

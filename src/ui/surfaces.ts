@@ -1,6 +1,7 @@
 /** Painted textures for tables, blankets and floors. All of them tile, measured in card widths. */
 import { CanvasTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace } from 'three'
 import { SUIT_PATHS } from './art'
+import { clouds, coarsely, noise2, smooth } from './noise'
 
 type Ctx = CanvasRenderingContext2D
 
@@ -15,6 +16,32 @@ function tile(size: number, span: number, paint: (ctx: Ctx, size: number) => voi
   t.repeat.set(1 / span, 1 / span)
   t.anisotropy = 8
   return t
+}
+
+/** Paints a tile point by point. `colorAt` is given 0 to 1 across and down, and writes 0 to 255. */
+function pixels(ctx: Ctx, size: number, colorAt: (x: number, y: number, out: number[]) => void): void {
+  const image = ctx.createImageData(size, size)
+  const { data } = image
+  const out = [0, 0, 0]
+  for (let y = 0, i = 0; y < size; y++) {
+    for (let x = 0; x < size; x++, i += 4) {
+      colorAt(x / size, y / size, out)
+      data[i] = out[0]!
+      data[i + 1] = out[1]!
+      data[i + 2] = out[2]!
+      data[i + 3] = 255
+    }
+  }
+  ctx.putImageData(image, 0, 0)
+}
+
+/** The red, green and blue of any CSS colour. */
+function rgb(color: string): [number, number, number] {
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 1, 1)
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
+  return [r!, g!, b!]
 }
 
 const between = (a: number, b: number) => a + Math.random() * (b - a)
@@ -44,64 +71,113 @@ function softened(ctx: Ctx, size: number, blur: number, paint: (ctx: Ctx) => voi
   ctx.filter = 'none'
 }
 
-/** Boards running left to right. */
-export function planks(base: [number, number, number], count: number, span: number, contrast = 1): CanvasTexture {
+/**
+ * Boards running left to right, sawn from logs: growth rings that bow into arches, fine fibres,
+ * and open pores. `jointed` boards are cut to length and laid like a floor.
+ */
+export function planks(
+  base: [number, number, number], count: number, span: number, contrast = 1, size = 1024, jointed = false,
+): CanvasTexture {
   const [hue, sat, light] = base
-  return tile(1024, span, (ctx, size) => {
-    const w = size / count
-    for (let i = 0; i < count; i++) {
-      ctx.save()
+  // Darker wood is also redder.
+  const ramp = Array.from({ length: 64 }, (_, i) => {
+    const t = i / 63
+    return rgb(`hsl(${hue - 5 + t * 9} ${sat + 8 - t * 12}% ${Math.max(2, light + (t - 0.62) * 30 * contrast)}%)`)
+  })
+  const boards = Array.from({ length: count }, () => ({
+    seed: Math.floor(between(0, 250)), tone: between(-0.12, 0.12), heart: between(-0.3, 1.3), joint: Math.random(),
+  }))
+  return tile(size, span, (ctx) => {
+    pixels(ctx, size, (x, y, out) => {
+      const row = Math.min(count - 1, Math.floor(y * count))
+      const across = y * count - row
+      const board = boards[row]!
+      const { seed, heart } = board
+      // Everything along the board repeats, so the tile meets itself.
+      const drift = noise2(x * 3 + seed, across * 1.3 + seed, 3) * 1.7 + noise2(x * 9 + seed, across * 3 + seed * 2, 9) * 0.35
+      const rings = ((across - heart) ** 2 * 5 + drift) * 5
+      const ring = rings - Math.floor(rings)
+      // Each year fades slowly into dark late wood, then stops short.
+      const late = ring < 0.86 ? (ring / 0.86) ** 3 : (1 - ring) / 0.14
+      const fibre = noise2(x * 14 + seed, across * 110, 14)
+      const fine = noise2(x * 60, across * 260 + seed, 60)
+      const pore = smooth(0.8, 0.95, noise2(x * 44 + 5, across * 170 + seed, 44))
+      let tone = 0.68 + board.tone - late * 0.36 + (fibre - 0.5) * 0.34 + (fine - 0.5) * 0.16 - pore * 0.3
+      tone += (noise2(x * 2 + seed, across + seed, 2) - 0.5) * 0.22
+      let gap = Math.min(across, 1 - across) * (size / count)
+      if (jointed) gap = Math.min(gap, Math.abs(x - board.joint) * size)
+      if (count > 1) tone *= smooth(-0.6, 3.2, gap) * 0.9 + 0.1
+      const color = ramp[Math.max(0, Math.min(63, Math.round(tone * 63)))]!
+      out[0] = color[0]
+      out[1] = color[1]
+      out[2] = color[2]
+    })
+  })
+}
+
+/** Short fibres pressed flat: brushed lighter and darker in patches, with the odd stray thread. */
+export function felt(base: [number, number, number]): CanvasTexture {
+  const [hue, sat, light] = base
+  const [dark, pale] = [rgb(`hsl(${hue} ${sat}% ${light * 0.72}%)`), rgb(`hsl(${hue} ${sat * 0.9}% ${light * 1.3}%)`)]
+  const brushed = coarsely(64, (x, y) => clouds(x, y, 4, 3))
+  return tile(1024, 5, (ctx, size) => {
+    pixels(ctx, size, (x, y, out) => {
+      const t = brushed(x, y) * 0.55 + noise2(x * 256, y * 256, 256, 256) * 0.25 + Math.random() * 0.2
+      for (let c = 0; c < 3; c++) out[c] = dark[c]! + (pale[c]! - dark[c]!) * t
+    })
+    ctx.lineWidth = 1
+    for (let i = 0; i < 700; i++) {
+      const [x, y, a] = [between(8, size - 8), between(8, size - 8), between(0, 7)]
+      ctx.strokeStyle = Math.random() < 0.5 ? 'rgba(255, 255, 255, 0.045)' : 'rgba(0, 0, 0, 0.1)'
       ctx.beginPath()
-      ctx.rect(0, i * w, size, w)
-      ctx.clip()
-      ctx.fillStyle = `hsl(${hue + between(-3, 3)} ${sat}% ${light + between(-3, 3) * contrast}%)`
-      ctx.fillRect(0, i * w, size, w)
-      for (let g = 0; g < 70; g++) {
-        const y = i * w + Math.random() * w
-        const dark = Math.random() < 0.6
-        ctx.strokeStyle = `hsl(${hue} ${sat}% ${light + (dark ? -9 : 7) * contrast}% / ${between(0.1, 0.5)})`
-        ctx.lineWidth = between(0.6, 3)
-        ctx.beginPath()
-        // Whole sine periods, so the grain meets itself at the seam.
-        const amp = between(1, 6)
-        const phase = between(0, 7)
-        const waves = Math.random() < 0.5 ? 1 : 2
-        for (let x = 0; x <= size; x += 32) ctx.lineTo(x, y + Math.sin((x / size) * Math.PI * 2 * waves + phase) * amp)
-        ctx.stroke()
-      }
-      ctx.restore()
-      ctx.fillStyle = `hsl(${hue} ${sat}% ${light * 0.3}% / 0.8)`
-      ctx.fillRect(0, i * w - 1.5, size, 3)
+      ctx.moveTo(x, y)
+      ctx.quadraticCurveTo(x + Math.cos(a) * 4, y + Math.sin(a) * 4, x + Math.cos(a + 0.9) * 7, y + Math.sin(a + 0.9) * 7)
+      ctx.stroke()
     }
   })
 }
 
+/** A checked cotton blanket that has been folded away in a drawer. */
 export function gingham(): CanvasTexture {
-  return tile(256, 1.5, (ctx, size) => {
-    ctx.fillStyle = '#f6f1e7'
-    ctx.fillRect(0, 0, size, size)
-    // Two sets of half-strength stripes: where they cross the red doubles up, as in woven cloth.
-    ctx.fillStyle = 'rgba(196, 38, 46, 0.55)'
-    ctx.fillRect(0, 0, size / 2, size)
-    ctx.fillRect(0, 0, size, size / 2)
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)'
-    for (let i = 0; i < size; i += 4) {
-      ctx.fillRect(i, 0, 1, size)
-      ctx.fillRect(0, i, size, 1)
+  const [white, red] = [[246, 241, 231], [200, 48, 54]]
+  const CHECKS = 8
+  const THREADS = 512
+  const rumples = coarsely(64, (x, y) => (clouds(x, y, 8, 2) - 0.5) * 0.12)
+  return tile(2048, 12, (ctx, size) => {
+    // Creases where it was folded: a bright ridge beside a dark one.
+    const crease = (t: number) => {
+      const d = (t * 3 - Math.round(t * 3)) * 130
+      return Math.exp(-((d - 0.8) ** 2)) * 0.07 - Math.exp(-((d + 0.8) ** 2) / 2) * 0.09
     }
+    const across = Float32Array.from({ length: size }, (_, i) => crease(i / size))
+    const down = Float32Array.from({ length: size }, (_, i) => crease(i / size + 0.12))
+    pixels(ctx, size, (x, y, out) => {
+      const warp = (x * CHECKS) % 1 < 0.5 ? 1 : 0
+      const weft = (y * CHECKS) % 1 < 0.5 ? 1 : 0
+      // Half the threads run each way. Only one of the two is on top at any crossing.
+      const tx = Math.floor(x * THREADS)
+      const ty = Math.floor(y * THREADS)
+      const upright = (tx + ty) % 2 === 0
+      const dyed = 0.5 * (warp + weft) + 0.07 * (upright ? warp - weft : weft - warp)
+      const thread = 0.96 + (upright ? noise2(tx, y * 40) : noise2(ty, x * 40)) * 0.07
+      const shade = thread + across[x * size]! + down[y * size]! + rumples(x, y)
+      for (let c = 0; c < 3; c++) out[c] = (white[c]! + (red[c]! - white[c]!) * Math.min(1, Math.max(0, dyed * 0.84))) * shade
+    })
   })
 }
 
 export function grass(): CanvasTexture {
   return tile(1024, 6, (ctx, size) => {
-    ctx.fillStyle = '#2f5a1c'
+    ctx.fillStyle = '#23460f'
     ctx.fillRect(0, 0, size, size)
     ctx.lineCap = 'round'
     for (let i = 0; i < 9000; i++) {
       const [x, y] = [Math.random() * size, Math.random() * size]
       const lean = between(-9, 9)
       const long = between(10, 26)
-      ctx.strokeStyle = `hsl(${between(78, 112)} ${between(40, 62)}% ${between(18, 42)}%)`
+      // It grows in patches, some lusher and some drier.
+      const lush = clouds(x / size, y / size, 4, 2)
+      ctx.strokeStyle = `hsl(${between(74, 96) + lush * 22} ${between(38, 58)}% ${between(15, 30) + (1 - lush) * between(4, 24)}%)`
       ctx.lineWidth = between(1, 2.6)
       const blade = () => {
         ctx.beginPath()
@@ -130,44 +206,28 @@ export function grass(): CanvasTexture {
 
 /** Black marble shot through with white and gold. */
 export function marble(): CanvasTexture {
+  // Veins follow the contours of warped noise, so they swell, thin out, and branch.
+  const vein = (v: number, width: number) => Math.max(0, 1 - Math.abs(v - 0.5) / width)
+  const shift = coarsely(256, (x, y) => (clouds(x, y, 4, 4) - 0.5) * 0.34)
+  const mists = coarsely(256, (x, y) => clouds(x + shift(x, y), y + shift(x + 0.37, y + 0.61), 3, 4) ** 2.4 * 62)
+  const gates = coarsely(64, (x, y) => smooth(0.42, 0.66, noise2(x * 5 + 2, y * 5, 5, 5)))
+  const goldGates = coarsely(64, (x, y) => smooth(0.48, 0.7, noise2(x * 4, y * 4 + 2, 4, 4)))
   return tile(1024, 9, (ctx, size) => {
-    ctx.fillStyle = '#0d0c10'
-    ctx.fillRect(0, 0, size, size)
-    softened(ctx, size, 40, (layer) => {
-      for (let i = 0; i < 14; i++) {
-        const [x, y, r] = [Math.random() * size, Math.random() * size, between(60, 160)]
-        layer.fillStyle = `rgba(74, 70, 92, ${between(0.1, 0.35)})`
-        wrapped(layer, size, () => {
-          layer.beginPath()
-          layer.ellipse(x, y, r, r * 0.4, 0.7, 0, 7)
-          layer.fill()
-        })
-      }
+    pixels(ctx, size, (x, y, out) => {
+      const u = x + shift(x, y)
+      const v = y + shift(x + 0.37, y + 0.61)
+      const gate = gates(x, y)
+      const goldGate = goldGates(x, y)
+      const main = noise2((u + v) * 3, (v - u) * 2 + 1, 3, 2)
+      const second = noise2((u + v) * 4 + 2, (v - u) * 3, 4, 3)
+      const web = noise2(u * 14, v * 14, 14, 14)
+      const white = vein(main, 0.004 + gate * 0.008) * (0.12 + gate * 0.62) + (vein(main, 0.05) ** 3 * 0.1 + vein(web, 0.022) * 0.13) * gate
+      const gold = vein(second, 0.004 + goldGate * 0.01) * (0.1 + goldGate * 0.8) + vein(second, 0.05) ** 3 * 0.12 * goldGate
+      const mist = mists(x, y)
+      out[0] = 9 + mist * 0.95 + white * 178 + gold * 196
+      out[1] = 8 + mist * 0.92 + white * 174 + gold * 140
+      out[2] = 12 + mist * 1.2 + white * 190 + gold * 56
     })
-    const veins = Array.from({ length: 22 }, (_, i) => {
-      const start: [number, number] = [Math.random() * size, Math.random() * size]
-      const points = [start]
-      let angle = 0.7 + between(-0.4, 0.4)
-      for (let s = 0; s < 26; s++) {
-        const [x, y] = points.at(-1)!
-        angle += between(-0.35, 0.35)
-        points.push([x + Math.cos(angle) * 22, y + Math.sin(angle) * 22])
-      }
-      return { points, width: between(0.8, 3.2), color: i % 3 === 0 ? '214, 164, 74' : '190, 186, 206' }
-    })
-    const drawVeins = (layer: Ctx, scale: number, alpha: number) => {
-      for (const { points, width, color } of veins) {
-        layer.lineWidth = width * scale
-        layer.strokeStyle = `rgba(${color}, ${alpha})`
-        wrapped(layer, size, () => {
-          layer.beginPath()
-          for (const [x, y] of points) layer.lineTo(x, y)
-          layer.stroke()
-        })
-      }
-    }
-    softened(ctx, size, 5, (layer) => drawVeins(layer, 4, 0.22))
-    drawVeins(ctx, 1, 0.6)
   })
 }
 
@@ -202,13 +262,22 @@ export function carpet(): CanvasTexture {
         }
       }
     }
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.12)'
-    for (let i = 0; i < size; i += 4) ctx.fillRect(0, i, size, 2)
+    const wear = coarsely(64, (x, y) => (clouds(x, y, 4, 3) - 0.5) * 0.5)
+    // Tufts of wool, some catching the light, worn unevenly underfoot.
+    const image = ctx.getImageData(0, 0, size, size)
+    for (let y = 0, i = 0; y < size; y++) {
+      for (let x = 0; x < size; x++, i += 4) {
+        const tuft = noise2(x / 2, y / 2, size / 2, size / 2)
+        const shade = 0.62 + tuft * 0.5 + wear(x / size, y / size)
+        for (let c = 0; c < 3; c++) image.data[i + c]! *= shade
+      }
+    }
+    ctx.putImageData(image, 0, 0)
   })
 }
 
 /** Uneven wear, for roughness maps: bright is rough, dark is polished by years of sleeves. */
-export function smudges(span: number): CanvasTexture {
+export function smudges(span: number, strength = 0.4): CanvasTexture {
   const t = tile(512, span, (ctx, size) => {
     ctx.fillStyle = '#c8c8c8'
     ctx.fillRect(0, 0, size, size)
@@ -216,7 +285,7 @@ export function smudges(span: number): CanvasTexture {
       for (let i = 0; i < 90; i++) {
         const [x, y, r] = [Math.random() * size, Math.random() * size, between(14, 70)]
         const [flat, turn, v] = [between(0.3, 1), between(0, 3), between(110, 255)]
-        layer.fillStyle = `rgba(${v}, ${v}, ${v}, 0.4)`
+        layer.fillStyle = `rgba(${v}, ${v}, ${v}, ${strength})`
         wrapped(layer, size, () => {
           layer.beginPath()
           layer.ellipse(x, y, r, r * flat, turn, 0, 7)
