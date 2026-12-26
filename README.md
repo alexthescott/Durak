@@ -93,3 +93,7 @@ To use your own MQTT brokers, set `VITE_BROKERS` to a comma-separated list of `w
 Pushing to `master` tests, builds and publishes the site. The link preview in `index.html` has its address written out, so change it there if the site moves. This needs **Settings → Pages → Source** set to **GitHub Actions** once.
 
 This began in 2019 as a pygame project. That code is in the git history, and its card art and fonts are still in `Res/`.
+
+## License
+
+[MIT](LICENSE). The fonts in `Res/Font` are other people's work, under their own licenses. The game does not use them.
