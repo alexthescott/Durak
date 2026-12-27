@@ -1,6 +1,6 @@
 import { MeshPhysicalMaterial, Vector2 } from 'three'
-import { COLORS, backTexture, faceTexture } from './art'
-import type { BackColors } from './art'
+import { backTexture, faceTexture } from './decks'
+import type { BackId } from './decks'
 import type { Card } from '../engine/cards'
 import { normalMap } from './surfaces'
 
@@ -21,11 +21,10 @@ const finish = {
 }
 
 /** Each card gets its own front so it can be dimmed on its own. */
-export function frontMaterial(card: Card | null): MeshPhysicalMaterial {
-  if (!card) return new MeshPhysicalMaterial({ ...finish, color: COLORS.stock })
-  const map = faceTexture(card)
+export function frontMaterial(card: Card, deck: BackId): MeshPhysicalMaterial {
+  const map = faceTexture(card, deck)
   return new MeshPhysicalMaterial({ ...finish, map, emissiveMap: map })
 }
 
-export const backMaterial = (colors: BackColors): MeshPhysicalMaterial =>
-  new MeshPhysicalMaterial({ ...finish, map: backTexture(colors) })
+export const backMaterial = (deck: BackId): MeshPhysicalMaterial =>
+  new MeshPhysicalMaterial({ ...finish, map: backTexture(deck) })

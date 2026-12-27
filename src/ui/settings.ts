@@ -2,7 +2,7 @@
 import { Color, MeshPhysicalMaterial, MeshStandardMaterial, Vector2 } from 'three'
 import type { Material, Object3D } from 'three'
 import type { ThemeId } from '../themes'
-import type { BackId } from './art'
+import type { BackId } from './decks'
 import { BULBOUS, COLUMN, PALACE } from './legs'
 import type { Legs } from './legs'
 import * as props from './props'
@@ -37,7 +37,7 @@ export interface Setting {
   haze: number
   /** Strength of the reflected surroundings. */
   reflections: number
-  /** The card backs that go with it, unless the host picks others. */
+  /** The deck that goes with it, unless the host picks another. */
   back: BackId
   /** Whether anything here is bright enough to bloom. */
   glow: boolean

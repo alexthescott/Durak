@@ -49,6 +49,19 @@ const bench = {
     this.scene.setTheme(theme)
     this.scene.update(view, 'me', optionsFor(view, 'me'), null)
   },
+  /** A small picture of a table nobody sits at yet. */
+  picture(theme: ThemeId, width: number, height: number): string {
+    this.scene = new TableScene(document.querySelector('canvas')!)
+    this.scene.setTheme(theme)
+    this.scene.showLobby(['me'], 'me')
+    this.frame(true)
+    const small = document.createElement('canvas')
+    Object.assign(small, { width, height })
+    const ctx = small.getContext('2d')!
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(document.querySelector('canvas')!, 0, 0, width, height)
+    return small.toDataURL('image/webp', 0.82)
+  },
   /** Waits for the GPU: reading a pixel back can't finish before the drawing has. */
   finish(): void {
     const gl = this.inner.picture.renderer.getContext()

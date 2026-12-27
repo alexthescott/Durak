@@ -14,12 +14,15 @@ export const THEME_IDS = Object.keys(THEMES) as ThemeId[]
 export const asTheme = (value: unknown): ThemeId =>
   THEME_IDS.includes(value as ThemeId) ? (value as ThemeId) : 'classic'
 
-/** The backs of the cards. `match` goes with whichever table is chosen. How they look is in ui/art.ts. */
+/**
+ * The decks. `match` goes with whichever table is chosen. How they look is in ui/decks.ts. The ids are
+ * older than the designs, and have to stay as they are for saved rooms.
+ */
 export const DECKS = {
   match: 'Match the table',
-  violet: 'Violet',
-  crimson: 'Crimson',
-  sky: 'Sky blue',
+  violet: 'Jester',
+  crimson: 'Sunburst',
+  sky: 'Daisies',
   porcelain: 'Porcelain',
   midnight: 'Black and gold',
 } as const

@@ -4,9 +4,9 @@ import { suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import type { GameView, Options } from '../engine/view'
 import type { DeckId, ThemeId } from '../themes'
-import { BACKS } from './art'
-import type { BackId } from './art'
 import { FOV, TableCamera } from './camera'
+import { DESIGNS, faceTexture } from './decks'
+import type { BackId } from './decks'
 import { Lights, buildFurniture, clearFurniture } from './furniture'
 import { FACE_UP, Layout, MAX_FAN, spin } from './layout'
 import type { HandSlot, Screen, Spot } from './layout'
@@ -22,6 +22,8 @@ interface CardMesh {
   /** The printed front, and the position of the whole card. Backs and sides are drawn all together. */
   mesh: Mesh
   front: MeshPhysicalMaterial | null
+  /** What is printed on it, if that is known. */
+  face: Card | null
   from: Spot
   to: Spot
   start: number
@@ -72,11 +74,13 @@ export class TableScene {
   private changed: Patch[] = []
   /** The view or the furniture changed. Cards passing the lamp may glint, but mustn't glow. */
   private glowStale = true
+  /** How many cards were held up in front of what glows when that was last worked out. */
+  private glowBehind = 0
   private frontGeometry = cardFrontGeometry()
   private theme: ThemeId = 'classic'
   private setting: Setting = SETTINGS.classic
   private back: BackId = this.setting.back
-  private bodies = new InstancedMesh(cardBodyGeometry(), backMaterial(BACKS[this.back]), MAX_CARDS)
+  private bodies = new InstancedMesh(cardBodyGeometry(), backMaterial(this.back), MAX_CARDS)
   private cards = new Map<string, CardMesh>()
   private outlines: Mesh[] = []
   /** Table, floor and everything lying about; replaced whole when the theme changes. */
@@ -154,9 +158,11 @@ export class TableScene {
     if (back === this.back) return
     this.back = back
     const old = this.bodies.material as MeshPhysicalMaterial
-    this.bodies.material = backMaterial(BACKS[back])
+    this.bodies.material = backMaterial(back)
     old.map?.dispose()
     old.dispose()
+    // The cards of a finished game are still lying there.
+    for (const { face, front } of this.cards.values()) if (face && front) front.map = front.emissiveMap = faceTexture(face, back)
     this.repaint()
   }
 
@@ -332,12 +338,12 @@ export class TableScene {
   private put(key: string, face: Card | null, spot: Spot): CardMesh {
     this.drop(key)
     // Nobody can see the front of a card whose face isn't known, so it doesn't get one.
-    const front = face && frontMaterial(face)
+    const front = face && frontMaterial(face, this.back)
     const mesh = new Mesh(this.frontGeometry, front ?? undefined)
     mesh.visible = front !== null
     this.scene.add(mesh)
     const card: CardMesh = {
-      mesh, front, from: spot, to: spot, start: 0, duration: 0, arc: 0, settled: false, held: false,
+      mesh, front, face, from: spot, to: spot, start: 0, duration: 0, arc: 0, settled: false, held: false,
     }
     this.cards.set(key, card)
     this.pose(card, 1)
@@ -582,11 +588,12 @@ export class TableScene {
     // While others are being attacked your hand shows what you could add, even if that is nothing.
     const contributing = options.role === 'attack' && game.table.length > 0
     const deciding = options.canTake || options.attacks.size > 0 || contributing
+    const { dark } = DESIGNS[this.back]
     for (const card of game.hand) {
       const playable = options.attacks.has(card) || options.defences.has(card) || options.bounces.has(card)
       // Your hand is outside the pool of lamplight, so it needs a little help to read as white.
-      if (!deciding || playable) this.tint(card, '#ffffff', '#2e2d2a')
-      else this.tint(card, '#8d8d99', '#08080a')
+      if (!deciding || playable) this.tint(card, '#ffffff', dark ? '#403e3a' : '#2e2d2a')
+      else this.tint(card, dark ? '#73737c' : '#8d8d99', '#08080a')
     }
     for (const { attack, defence } of game.table) {
       for (const card of [attack, defence]) if (card) this.tint(card, null, '#000000')
@@ -738,23 +745,33 @@ export class TableScene {
     }
     if (active.length > 0 || viewMoved) this.placeBodies()
 
-    if (viewMoved) this.paint(null)
+    const held = [...this.cards.values()].filter((card) => card.held)
+    const uncovered = this.picture.rich && this.glows && held.length !== this.glowBehind && held.every((card) => card.settled)
+    if (uncovered) this.glowStale = true
+    if (viewMoved || uncovered) this.paint(null)
     else if (this.changed.length > 0) this.paint(this.changed)
     this.changed = []
 
     if (animating || turned) this.wake()
   }
 
+  /** Bells on the fool's cap catch the light too. */
+  private get glows(): boolean {
+    return this.setting.glow || this.cap.visible
+  }
+
   /** Draws the whole picture, or only what lies inside `patches`. */
   private paint(patches: Patch[] | null): void {
-    // Bells on the fool's cap catch the light too.
-    const glow = this.setting.glow || this.cap.visible
+    const glow = this.glows
     const shadows = this.shadowsStale ? 'all' : this.shadowsMoved.isEmpty() ? 'none' : this.shadowsMoved
     const drawn = this.picture.paint(patches, { shadows, glow: !glow ? 'none' : this.glowStale ? 'fresh' : 'same' })
     if (!drawn) return
     this.shadowsStale = this.pictureStale = false
     this.shadowsMoved.makeEmpty()
-    if (glow) this.glowStale = false
+    if (glow && this.glowStale) {
+      this.glowStale = false
+      this.glowBehind = [...this.cards.values()].filter((card) => card.held).length
+    }
     if (!patches) this.onView()
   }
 

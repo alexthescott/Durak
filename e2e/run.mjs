@@ -85,26 +85,33 @@ try {
   await alex.waitForSelector('.people li:nth-child(3)')
   log(`room ${code}: joined by link and by typed code`)
 
-  await alex.selectOption('#theme', 'picnic')
-  await alex.selectOption('#deck', 'crimson')
+  for (const [list, choice] of [['theme', 'picnic'], ['deck', 'crimson']]) {
+    await alex.click(`#${list}`)
+    await alex.click(`#chooser [data-choice=${choice}]`)
+  }
+  assert.equal(await alex.getAttribute('#deck', 'aria-label'), 'Cards: Sunburst')
   for (const p of [sam, kim]) {
     await p.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#ffe07a')
   }
   log('the host set the table and the guests see it')
 
-  // Someone joining redraws the lobby, which would close a list the host has open if it were replaced.
+  // Someone joining redraws the lobby, which mustn't disturb a list the host has open.
   await alex.focus('#theme')
-  await alex.evaluate(() => { window.list = document.querySelector('#theme') })
+  await alex.keyboard.press('Enter')
+  // Not the bar or the mansion: without a graphics card, their glow takes four browsers most of the time limit.
+  await alex.keyboard.press('Home')
   const lee = await person('Lee')
   await lee.goto(`${url}#${code}`)
   await lee.fill('#name', 'Lee')
   await lee.click('text=Join the game')
   await alex.waitForSelector('.people li:nth-child(4)')
-  assert.ok(await alex.evaluate(() => window.list.isConnected && document.activeElement === window.list), 'the list was replaced')
+  assert.equal(await alex.evaluate(() => document.activeElement.dataset.choice), 'classic', 'the list lost its place')
+  await alex.keyboard.press('Enter')
+  await alex.waitForFunction(() => document.activeElement.id === 'theme' && document.activeElement.ariaLabel === 'Table: Classic')
   await alex.click('.people li:nth-child(4) button')
   await lee.waitForSelector('text=The host removed you')
   await alex.waitForSelector('.people li.away')
-  log('a drop-down list stays open while others come and go')
+  log('the list of tables works with the keyboard, and stays open while others come and go')
 
   await alex.click('#start')
   const everyone = [alex, sam, kim]
@@ -114,7 +121,7 @@ try {
   log('dealt six different cards to each')
 
   await alex.click('#menu')
-  assert.equal(await alex.locator('dialog select, [id^=menu-level]').count(), 0, 'the look or the level can change during a game')
+  assert.equal(await alex.locator('dialog .chooser, [id^=menu-level]').count(), 0, 'the look or the level can change during a game')
   // On unless switched off, and that is remembered.
   assert.equal(await alex.isChecked('#pref-autopass'), true, 'passing by itself is off to begin with')
   await alex.click('#pref-autopass')

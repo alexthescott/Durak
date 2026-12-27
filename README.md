@@ -6,9 +6,13 @@ Play Durak online with two to six people, each on their own computer or phone. O
 
 ![The Mansion table](docs/mansion.jpg)
 
-The host picks the table: Classic, Bar, Picnic, Dining room or Mansion. The card backs go with the table, or can be picked separately: Violet, Crimson, Sky blue, Porcelain, or Black and gold.
+The host picks the table: Classic, Bar, Picnic, Dining room or Mansion. Each table has its own deck, or the two can be picked separately.
 
 ![The Classic, Bar, Picnic and Dining room tables](docs/themes.jpg)
+
+There are five decks: Jester, Sunburst, Daisies, Porcelain, and Black and gold. Each has its own back, paper, inks, number cards and court cards. Daisies gives every suit its own colour. The corners are laid out the same in all of them, so a hand is equally easy to read.
+
+![Cards from the five decks](docs/decks.jpg)
 
 ## Playing with friends
 
@@ -82,8 +86,8 @@ The table is drawn with Three.js: physically based materials, one soft-shadowed 
 | --- | --- |
 | `src/engine` | Rules, per-player views and the computer player. No network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
-| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the themes. |
-| `bench` | Times the renderer, and checks its shortcuts don't change the picture. |
+| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards. |
+| `bench` | Times the renderer, checks its shortcuts don't change the picture, and takes the pictures of the tables. |
 | `test`, `e2e` | Unit tests, a full game between three real browsers, a careless player, and every screen at many sizes. |
 
 ## Development
@@ -98,6 +102,7 @@ npm run test:sizes  # opens every screen at many window sizes, and checks that n
 npm run bench       # times the renderer on a fixed position
 npm run bench:floor # the least that drawing could cost with the same picture
 npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card
+npm run previews    # takes the pictures of the tables that the host chooses from again
 npm run build       # static site in dist/
 ```
 

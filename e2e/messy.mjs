@@ -66,11 +66,13 @@ try {
   log('the whole invite link works as a room code')
 
   await alex.click('#menu')
-  const { x, y } = await alex.locator('dialog').boundingBox()
+  // An iPad opens a list as soon as it gets focus.
+  assert.equal(await alex.evaluate(() => document.activeElement.tagName), 'H2', 'opening the menu goes straight to one of its controls')
+  const { x, y } = await alex.locator('#dialog').boundingBox()
   await alex.mouse.click(x + 8, y + 60)
-  assert.ok(await alex.locator('dialog').isVisible(), 'the edge of the menu closes it')
+  assert.ok(await alex.locator('#dialog').isVisible(), 'the edge of the menu closes it')
   await alex.mouse.click(3, 200)
-  await alex.waitForSelector('dialog', { state: 'hidden' })
+  await alex.waitForSelector('#dialog', { state: 'hidden' })
   log('the menu closes from outside, not from its own edge')
 
   // Someone leaves, which redraws the lobby, while the host holds a button down.
@@ -128,7 +130,7 @@ try {
   await alex.click('#handover')
   await alex.click('[id^=heir]:text("Sam")')
   await alex.waitForSelector('text=Sam hosts room')
-  await sam.waitForSelector('dialog', { state: 'hidden' })
+  await sam.waitForSelector('#dialog', { state: 'hidden' })
   await sam.click('#menu')
   // Kim could take over, so leaving asks who should host instead of just going.
   await sam.waitForSelector('dialog #handover')
@@ -156,6 +158,16 @@ try {
     })
   }
   log('all of the front page can be reached, whichever way the phone is held')
+
+  const gestures = () => alex.evaluate(() => ['#table', '.home button'].map((el) => getComputedStyle(document.querySelector(el)).touchAction))
+  assert.deepEqual(await gestures(), ['none', 'manipulation'], 'tapping twice zooms in')
+  const devtools = await alex.context().newCDPSession(alex)
+  await devtools.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 })
+  await alex.waitForSelector('.zoomed')
+  assert.deepEqual(await gestures(), ['manipulation', 'manipulation'], 'a page that is zoomed in is stuck like that')
+  await devtools.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
+  await alex.waitForSelector('html:not(.zoomed)')
+  log('tapping twice does not zoom in, and pinching can always zoom out')
 
   assert.deepEqual(errors, [])
   log('passed')

@@ -36,12 +36,13 @@ function inspect() {
   const out = []
   const [W, H] = [innerWidth, innerHeight]
   const name = (el) => `${el.className || el.id || el.tagName} "${el.innerText.replace(/\n/g, ' ').slice(0, 40)}"`
-  const modal = document.querySelector('dialog[open]')
+  // The list of tables or cards can be open over the menu.
+  const modal = [...document.querySelectorAll('dialog[open]')].at(-1)
   const shown = (selector) => [...document.querySelectorAll(selector)].filter((el) => !el.closest('.keys') && el.getBoundingClientRect().width > 2)
   const scroller = (el) => {
     for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p
   }
-  for (const el of shown(modal ? 'dialog button, dialog input, dialog select, dialog h2' : '#ui button, #ui input, #ui select, #labels button, .status, .seat, .deck, .home h1, .panel h2')) {
+  for (const el of shown(modal ? ['button', 'input', 'h2'].map((el) => `#${modal.id} ${el}`).join() : '#ui button, #ui input, #labels button, .status, .seat, .deck, .home h1, .panel h2')) {
     const pane = scroller(el)
     if (pane) {
       const p = pane.getBoundingClientRect()
@@ -51,7 +52,7 @@ function inspect() {
     }
     const b = el.getBoundingClientRect()
     if (b.left < -1 || b.top < -1 || b.right > W + 1 || b.bottom > H + 1) out.push(`${name(el)} is cut off`)
-    else if (el.matches('button, input, select') && !el.disabled) {
+    else if (el.matches('button, input') && !el.disabled) {
       const top = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)
       if (!el.contains(top)) out.push(`${name(el)} is covered by ${name(top)}`)
     }
@@ -141,6 +142,11 @@ try {
       await everySize(page, 'invitation')
       const code = await host(page)
       await everySize(page, 'lobby')
+      for (const list of ['theme', 'deck']) {
+        await page.click(`#${list}`)
+        await everySize(page, `choosing a ${list}`)
+        await page.keyboard.press('Escape')
+      }
       await deal(page)
       // Someone who lost their connection has a button in their tag.
       await arrange(page, code, ({ members }) => Object.assign(members[3], { bot: false, pub: members[3].id }))

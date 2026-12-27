@@ -61,8 +61,7 @@ export function render(parent: HTMLElement, ...children: Child[]): void {
   const focused = parent.contains(document.activeElement) ? document.activeElement! : null
   // Only for people using the keyboard: after a click, focus jumping to a card would look like a glitch.
   const byKeyboard = focused?.matches(':focus-visible')
-  const ids = [...parent.querySelectorAll('button[id], input[id], select[id]')].map((el) => el.id)
-  if (focused instanceof HTMLSelectElement && replaceAround(parent, fresh, focused)) return
+  const ids = [...parent.querySelectorAll('button[id], input[id]')].map((el) => el.id)
   parent.replaceChildren(...fresh)
   if (!focused?.id) return
   const at = ids.indexOf(focused.id)
@@ -72,22 +71,4 @@ export function render(parent: HTMLElement, ...children: Child[]): void {
     if (!el || !parent.contains(el) || (el as HTMLButtonElement).disabled) continue
     return el.focus()
   }
-}
-
-/**
- * Swaps the contents of `parent`, but leaves `list` where it is. A drop-down list closes when it is
- * taken out of the page even for a moment, and people joining shouldn't shut it on the host. Returns
- * false if the new contents have no such list.
- */
-function replaceAround(parent: Element, fresh: (Node | string)[], list: HTMLSelectElement): boolean {
-  const old = [...parent.children].find((c) => c.contains(list))
-  const at = fresh.findIndex((c) => c instanceof Element && (c.id === list.id || c.querySelector(`select[id="${list.id}"]`)))
-  if (!old || at < 0) return false
-  for (const c of [...parent.childNodes]) if (c !== old) c.remove()
-  old.before(...fresh.slice(0, at))
-  old.after(...fresh.slice(at + 1))
-  if (old === list) return true
-  const next = fresh[at] as Element
-  old.className = next.className
-  return replaceAround(old, [...next.childNodes], list)
 }

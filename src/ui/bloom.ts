@@ -5,7 +5,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 
 /**
  * Bloom that is only worked out, not drawn: `GlowingOutput` adds it on the way to the screen. Cards
- * never glow, so while only they are moving, the glow already worked out is still right.
+ * never glow, so while only they are moving, the glow already worked out is still right. It isn't once
+ * they come to rest on top of something that does, such as a golden rim behind your hand.
  */
 export class ReusableBloom extends UnrealBloomPass {
   get glow(): Texture {

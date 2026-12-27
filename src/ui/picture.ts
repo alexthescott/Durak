@@ -50,7 +50,7 @@ export class Picture {
   private warm = false
 
   constructor(
-    canvas: HTMLCanvasElement, private scene: Scene, private camera: PerspectiveCamera, private lamp: SpotLight, rich: boolean,
+    canvas: HTMLCanvasElement, private scene: Scene, private camera: PerspectiveCamera, private lamp: SpotLight, readonly rich: boolean,
   ) {
     // The composer smooths edges itself. The picture is kept because often only part is redrawn.
     this.renderer = new WebGLRenderer({ canvas, antialias: !rich, preserveDrawingBuffer: true })

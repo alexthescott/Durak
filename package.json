@@ -15,7 +15,8 @@
     "test:sizes": "node e2e/sizes.mjs",
     "bench": "node bench/run.mjs",
     "bench:floor": "node bench/floor.mjs",
-    "bench:check": "node bench/check.mjs"
+    "bench:check": "node bench/check.mjs",
+    "previews": "node bench/previews.mjs"
   },
   "dependencies": {
     "@fontsource-variable/podkova": "^6.0.0",

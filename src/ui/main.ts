@@ -11,13 +11,16 @@ import { CODE_LENGTH, cleanCode, isCode, typedCode } from '../net/crypto'
 import { HostRoom } from '../net/host'
 import type { GuestRoom } from '../net/guest'
 import type { MemberView, Room } from '../net/protocol'
-import { DECKS, THEMES, asDeck, asTheme } from '../themes'
+import { DECKS, DECK_IDS, THEMES, THEME_IDS, asDeck, asTheme } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
 import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, resumeHost, wasSeated } from '../net/session'
 import { CARD_FONT, SUIT_PATHS } from './art'
+import { chooser, closeOrphan } from './chooser'
+import { deckPicture } from './decks'
 import { allowSound, canShare, isOn, keepAwake, nudge, setPref, share } from './device'
 import type { Pref } from './device'
 import { h, render } from './dom'
+import { tablePicture } from './previews'
 import { SETTINGS } from './settings'
 import { TableScene } from './table'
 import { bounceLine, boutLine, cardCount, playLines, statusLine, stoppedLine, swapLine, tableLines } from './text'
@@ -126,24 +129,34 @@ function picker<T extends string>(
   )
 }
 
-/** A drop-down list with its name above it. */
-function dropdown<T extends string>(label: string, id: string, names: Record<T, string>, chosen: T, choose: (id: T) => void): HTMLElement {
-  return h('label', { class: 'field' }, h('span', {}, label),
-    h('select', { id, onchange: (e: Event) => choose((e.target as HTMLSelectElement).value as T) },
-      ...(Object.keys(names) as T[]).map((key) => h('option', { value: key, selected: key === chosen }, names[key]))))
-}
-
-/** The host's choice of table and of card backs. Everyone in the room sees them change. */
+/** The host's choice of table and of deck. Everyone in the room sees them change. */
 const lookPickers = (host: HostRoom, prefix = ''): HTMLElement =>
   h('div', { class: 'looks' },
-    dropdown('Table', `${prefix}theme`, THEMES, host.view.theme, (id) => {
-      localStorage.setItem('durak:theme', id)
-      host.setTheme(id)
+    chooser({
+      label: 'Table', id: `${prefix}theme`, chosen: host.view.theme,
+      choices: THEME_IDS.map((id) => ({ id, name: THEMES[id], picture: () => tablePicture(id) })),
+      choose: (id) => {
+        localStorage.setItem('durak:theme', id)
+        host.setTheme(id)
+        redrawLooks(host, prefix)
+      },
     }),
-    dropdown('Cards', `${prefix}deck`, DECKS, host.view.deck, (id) => {
-      localStorage.setItem('durak:deck', id)
-      host.setDeck(id)
+    chooser({
+      label: 'Cards', id: `${prefix}deck`, chosen: host.view.deck,
+      choices: DECK_IDS.map((id) => ({
+        id, name: DECKS[id], picture: () => deckPicture(id === 'match' ? SETTINGS[host.view.theme].back : id),
+      })),
+      choose: (id) => {
+        localStorage.setItem('durak:deck', id)
+        host.setDeck(id)
+        redrawLooks(host, prefix)
+      },
     }))
+
+/** The dialog isn't redrawn with the room. A new table can also mean new cards, so both are redrawn. */
+function redrawLooks(host: HostRoom, prefix: string): void {
+  document.getElementById(`${prefix}theme`)?.closest('.looks')?.replaceWith(lookPickers(host, prefix))
+}
 
 /** How well all the computer players play. */
 const levelPicker = (host: HostRoom, prefix = ''): HTMLElement =>
@@ -316,6 +329,12 @@ const member = (id: string): MemberView | undefined => room?.view?.members.find(
 const nameOf = (id: string): string => member(id)?.name ?? 'Someone'
 
 function update(): void {
+  show()
+  // The game may have started, or the room closed, while the host was choosing a table.
+  closeOrphan()
+}
+
+function show(): void {
   if (!room) return
   const { status, view } = room
   if (status === 'full' || status === 'removed' || status === 'closed' || status === 'handed') {
@@ -647,10 +666,12 @@ interface Label {
 let following: Label[] = []
 
 function followView(): void {
+  // Not innerWidth: on an iPad that shrinks when the page is zoomed in.
+  const width = labels.clientWidth
   for (const { el, anchor, half, drop } of following) {
     const at = anchor()
     if (!at) continue
-    const x = Math.min(innerWidth - half, Math.max(half, at.x))
+    const x = Math.min(width - half, Math.max(half, at.x))
     el.style.transform = `translate(${x.toFixed(1)}px, ${(at.y + drop).toFixed(1)}px) translate(-50%, 0)`
   }
 }
@@ -741,7 +762,11 @@ function placeLabels(): void {
 
 function openDialog(...content: (Node | string | false | null | undefined)[]): void {
   render(dialog, ...content, h('button', { class: 'primary', onclick: () => dialog.close() }, 'Close'))
+  // Opening a dialog focuses the first thing in it that can be. That should be its title, not a control.
+  const title = dialog.querySelector('h2')
+  title?.setAttribute('tabindex', '-1')
   dialog.showModal()
+  title?.focus()
 }
 
 function showMenu(): void {
@@ -833,6 +858,11 @@ async function start(): Promise<void> {
       update()
     }
   })
+  // A page that has been zoomed in, by accident or not, can be zoomed out again anywhere. Normally the
+  // table keeps pinches to itself.
+  const zoomed = () => document.documentElement.classList.toggle('zoomed', (visualViewport?.scale ?? 1) > 1.01)
+  visualViewport?.addEventListener('resize', zoomed)
+  zoomed()
   // Pressing beside the dialog closes it. Its own margins count as the dialog too, so go by position,
   // and by where the press began, or selecting text and letting go outside would close it.
   const beside = (e: MouseEvent) => {

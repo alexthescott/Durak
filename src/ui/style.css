@@ -16,7 +16,8 @@
   --font: 'Podkova Variable', Georgia, serif;
   color-scheme: dark;
 }
-* { box-sizing: border-box; margin: 0; }
+/* Without `manipulation`, tapping twice in quick succession zooms in on iPads. Pinching still works. */
+* { box-sizing: border-box; margin: 0; touch-action: manipulation; }
 html, body { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   background: var(--shade);
@@ -27,14 +28,16 @@ body {
 }
 #app { position: fixed; inset: 0; }
 #table { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
+/* Zoomed in, pinches on the table go to the page, so that it can always be zoomed out again. */
+.zoomed #table { touch-action: manipulation !important; }
 #labels, #ui { position: absolute; inset: 0; pointer-events: none; }
-#ui button, #ui input, #ui select, #ui form, #ui a, #labels button, .panel, .home { pointer-events: auto; }
+#ui button, #ui input, #ui form, #ui a, #labels button, .panel, .home { pointer-events: auto; }
 
 h1 { font-size: clamp(72px, 13vw, 168px); font-weight: 700; line-height: 0.8; letter-spacing: -0.035em; }
 h2 { font-size: clamp(26px, 9vw, 32px); font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; }
 h3 { font-size: 19px; font-weight: 700; }
 
-button, input, select {
+button, input {
   font: inherit;
   color: inherit;
   border-radius: 10px;
@@ -54,12 +57,23 @@ button.quiet:hover { color: #fff; }
 button.power { border-color: var(--accent); color: var(--accent); }
 button.danger { color: var(--red); }
 :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+/* A dialog's title only has focus so that nothing else does. */
+h2:focus-visible { outline: none; }
 input { width: 100%; background: color-mix(in srgb, var(--shade) 88%, transparent); }
 input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity: 1; }
 
-select { width: 100%; padding-inline: 10px; cursor: pointer; }
-select:hover { border-color: var(--accent); }
-option { background: var(--panel); }
+/* A drop-down list with pictures. */
+.chooser { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 6px 12px 6px 7px; }
+.chooser > :first-child { width: auto; height: 46px; flex: none; border-radius: 6px; }
+.chooser span { flex: 1; min-width: 0; color: inherit; font-size: 18px; line-height: 1.15; text-align: left; white-space: normal; padding-bottom: 2px; }
+.chooser::after { content: ''; flex: none; width: 8px; height: 8px; margin: -5px 3px 0 0; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#chooser { margin: 0; padding: 0; width: min(520px, calc(100% - 16px)); border: 1.5px solid var(--line); box-shadow: 0 14px 44px #000a; }
+#chooser::backdrop { background: #0004; }
+#chooser > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 6px; padding: 10px; }
+#chooser button { display: grid; justify-items: center; align-content: start; gap: 5px; padding: 7px 6px 9px; font-size: 16px; line-height: 1.15; white-space: normal; background: none; border-color: transparent; }
+#chooser button:hover { background: var(--control); }
+#chooser button[aria-selected='true'] { border-color: var(--accent); background: var(--control); }
+#chooser button > :first-child { width: 100%; height: auto; border-radius: 6px; }
 
 /* Front page */
 .home {
@@ -114,7 +128,7 @@ option { background: var(--panel); }
 .people .away > span:first-child { opacity: 0.5; }
 .picker { display: flex; flex-wrap: wrap; gap: 8px; }
 .picker button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 13px 6px; font-size: 16px; }
-.looks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; }
+.looks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 12px; width: 100%; }
 .levels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .picker [aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--shade) 70%, #fff); }
 .row { display: flex; flex-wrap: wrap; gap: 10px; }
