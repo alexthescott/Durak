@@ -1,7 +1,7 @@
 import '@fontsource-variable/podkova'
 import './style.css'
 import { LEVELS, SPEEDS, asLevel, asSpeed } from '../engine/bot'
-import { cardName, rankShort, rankOf, suitOf } from '../engine/cards'
+import { cardName, rankShort, rankOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import { MAX_PLAYERS, MIN_PLAYERS, swapCard, tableRanks, unbeaten } from '../engine/game'
 import { optionsFor } from '../engine/view'
@@ -14,12 +14,15 @@ import type { MemberView, Room } from '../net/protocol'
 import { DECKS, DECK_IDS, THEMES, THEME_IDS, asDeck, asTheme } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
 import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, resumeHost, wasSeated } from '../net/session'
-import { CARD_FONT, SUIT_PATHS } from './art'
+import { CARD_FONT } from './art'
 import { chooser, closeOrphan } from './chooser'
 import { deckPicture } from './decks'
 import { allowSound, canShare, isOn, keepAwake, nudge, setPref, share } from './device'
 import type { Pref } from './device'
 import { h, render } from './dom'
+import { deckTag, followView, gameRole, seatTag, showLabels } from './labels'
+import { Lesson } from './lesson'
+import { PAGES } from './rules'
 import { tablePicture } from './previews'
 import { SETTINGS } from './settings'
 import { TableScene } from './table'
@@ -41,6 +44,12 @@ let lastGame: GameView | undefined
 let lastPlays: string[] = []
 let wasMyMove = false
 let wasTaking = false
+/** The lesson on how to play, while it is open. It has the table to itself, even during a game. */
+let lesson: Lesson | null = null
+/** Where someone who stops halfway picks the lesson up again. */
+let lessonPage = 0
+/** The cards were already dealt when the lesson was opened. */
+let dealtBefore = false
 
 // --- Small pieces -------------------------------------------------------------------------------
 
@@ -58,18 +67,6 @@ function speak(...lines: (string | false)[]): void {
   const said = lines.filter(Boolean).map((l) => (/[.?!]$/.test(l as string) ? l : `${l}.`)).join(' ')
   const el = $('spoken')
   if (el.textContent !== said) el.textContent = said
-}
-
-function suitIcon(card: Card): Element {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('viewBox', '0 0 100 100')
-  svg.setAttribute('role', 'img')
-  svg.setAttribute('aria-label', suitOf(card).toLowerCase())
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  path.setAttribute('d', SUIT_PATHS[suitOf(card)])
-  svg.append(path)
-  svg.classList.add('suit', suitOf(card).toLowerCase())
-  return svg
 }
 
 const savedName = (): string => localStorage.getItem('durak:name') ?? ''
@@ -267,7 +264,7 @@ function showHome(message = ''): void {
       h('p', { class: 'lede' }, 'A card game for two to six people. Nobody wins. One of you ends up the fool.'),
       message && h('p', { class: 'notice', role: 'alert' }, message),
       actions,
-      h('button', { class: 'quiet', type: 'button', onclick: showRules }, 'How to play'),
+      h('button', { id: 'rules', class: 'quiet', type: 'button', onclick: showLesson }, 'How to play'),
     ),
   )
 }
@@ -286,13 +283,18 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
   }
   if (!opened) return showHome()
   selected = null
-  lastGame = undefined
   wasMyMove = false
-  lastBout = opened.view?.game?.bout ?? 0
-  lastBounce = latestBounce(opened.view?.game)?.attack
+  catchUp(opened.view?.game)
   searchingSince = Date.now()
   history.replaceState(null, '', `#${opened.code}`)
   sitIn(opened)
+}
+
+/** What happened while nobody was looking at the table isn't news any more. */
+function catchUp(game: GameView | undefined): void {
+  lastGame = undefined
+  lastBout = game?.bout ?? 0
+  lastBounce = latestBounce(game)?.attack
 }
 
 function sitIn(next: Room): void {
@@ -345,11 +347,17 @@ function show(): void {
       handed: `${room instanceof HostRoom ? room.handingTo : 'Someone else'} hosts room ${room.code} now. Your seat is there if you come back.`,
     }[status]
     if (dialog.open) dialog.close()
+    endLesson()
     forgetSeat(room.code)
     room.onChange = () => {}
     room.leave()
     history.replaceState(null, '', location.pathname)
     return showHome(reason)
+  }
+  if (lesson) {
+    keepAwake(room.isHost)
+    if (view) applyTheme(asTheme(view.theme), asDeck(view.deck))
+    return playBehindLesson(view?.game)
   }
   if (!view) return showSearching()
   // The game runs in the host's browser, and a phone that locks itself would stop it for everyone.
@@ -516,6 +524,22 @@ function swapTrump(): void {
   room!.act({ type: 'swap' })
 }
 
+/** Tells the player when it is their move, passes for them if they want that, and returns whether it is. */
+function callPlayer(game: GameView, options: Options): boolean {
+  const opening = options.attacks.size > 0 && game.table.length === 0
+  const rushed = game.taking === true && options.attacks.size > 0
+  const myMove = options.canTake || opening || rushed || (options.canDone && options.attacks.size > 0)
+  document.title = game.over ? 'Game over · Durak' : myMove ? 'Your move · Durak' : 'Durak'
+  // Nobody needs calling to a table where the computer is playing for them.
+  const called = myMove && !member(room!.me)?.bot
+  // There are only seconds to add to a table being taken, so that is worth another call.
+  if (called && (!wasMyMove || (rushed && !wasTaking)) && !game.over) nudge()
+  wasMyMove = called
+  wasTaking = game.taking === true
+  passByItself(options)
+  return myMove
+}
+
 function showGame(game: GameView): void {
   const { me } = room!
   const options = optionsFor(game, me)
@@ -531,18 +555,7 @@ function showGame(game: GameView): void {
   for (const line of [swapLine(lastGame, game, me, nameOf), stoppedLine(lastGame, game, me, nameOf)]) if (line) toast(line)
   lastBounce = bounce?.attack
 
-  const opening = options.attacks.size > 0 && game.table.length === 0
-  const rushed = game.taking === true && options.attacks.size > 0
-  const myMove = options.canTake || opening || rushed || (options.canDone && options.attacks.size > 0)
-  document.title = game.over ? 'Game over · Durak' : myMove ? 'Your move · Durak' : 'Durak'
-  // Nobody needs calling to a table where the computer is playing for them.
-  const called = myMove && !member(me)?.bot
-  // There are only seconds to add to a table being taken, so that is worth another call.
-  if (called && (!wasMyMove || (rushed && !wasTaking)) && !game.over) nudge()
-  wasMyMove = called
-  wasTaking = game.taking === true
-  passByItself(options)
-
+  const myMove = callPlayer(game, options)
   // The toast announces bounces, trades, cards that stop someone taking, and finished rounds.
   // The screen is also redrawn when nothing was played, which must not cut the last play short.
   if (lastGame?.bout !== game.bout || JSON.stringify(lastGame.table) !== JSON.stringify(game.table)) {
@@ -654,108 +667,28 @@ function result(game: GameView): HTMLElement {
   )
 }
 
-/** Something that floats over the 3D table, placed from the scene's own layout. */
-interface Label {
-  el: HTMLElement
-  anchor: () => { x: number; y: number } | null
-  /** Half its width, to keep all of it on screen. */
-  half: number
-  /** How far it is moved down to clear the others. */
-  drop: number
-}
-let following: Label[] = []
-
-function followView(): void {
-  // Not innerWidth: on an iPad that shrinks when the page is zoomed in.
-  const width = labels.clientWidth
-  for (const { el, anchor, half, drop } of following) {
-    const at = anchor()
-    if (!at) continue
-    const x = Math.min(width - half, Math.max(half, at.x))
-    el.style.transform = `translate(${x.toFixed(1)}px, ${(at.y + drop).toFixed(1)}px) translate(-50%, 0)`
-  }
-}
-
-/** Names are not cut shorter than this. It has to fit "defending". */
-const NARROWEST_TAG = 80
-
-/** Keeps labels off each other where the table is small: first by cutting names short, then by moving labels down. */
-function spaceLabels(): void {
-  const measure = () => {
-    for (const label of following) label.half = label.el.offsetWidth / 2 + 4
-    followView()
-    return following.map(({ el }) => el.getBoundingClientRect())
-  }
-  const level = (a: DOMRect, b: DOMRect) => a.top < b.bottom && b.top < a.bottom
-  const boxes = measure()
-  following.forEach(({ el }, i) => {
-    const box = boxes[i]!
-    if (!el.classList.contains('seat')) return
-    // Each is centred on its seat, so two tags no wider than the distance between them can't touch.
-    const gaps = boxes.filter((b) => b !== box && level(b, box)).map((b) => Math.abs(b.left + b.right - box.left - box.right) / 2)
-    if (gaps.length > 0) el.style.setProperty('--room', `${Math.max(NARROWEST_TAG, Math.min(...gaps) - 2).toFixed(0)}px`)
-  })
-  const placed: DOMRect[] = []
-  const cut = measure()
-  for (const i of [...cut.keys()].sort((a, b) => cut[a]!.top - cut[b]!.top)) {
-    const box = cut[i]!
-    const { top } = box
-    for (const other of placed.sort((a, b) => a.top - b.top)) {
-      if (level(box, other) && box.left < other.right && other.left < box.right) box.y = other.bottom + 2
-    }
-    following[i]!.drop = box.top - top
-    placed.push(box)
-  }
-  followView()
-}
-
 function placeLabels(): void {
   const view = room?.view
-  following = []
-  if (!view) return render(labels)
+  if (!view) return showLabels([])
   const { game } = view
   const host = room instanceof HostRoom ? room : null
-  const place = (el: HTMLElement, anchor: () => { x: number; y: number } | null) => {
-    following.push({ el, anchor, half: 0, drop: 0 })
-    return el
-  }
   // Someone who joined since the deal has no seat to put a name at yet.
   const ids = (game ? game.players : view.members).map((p) => p.id).filter((id) => id !== room!.me)
-  const tags = ids.map((id) => {
+  const tags = ids.flatMap((id) => {
     const m = member(id)
-    if (!m) return null
+    if (!m) return []
     const p = game?.players.find((x) => x.id === id)
-    const out = game?.finished.includes(id)
     const role = !m.online ? 'offline'
       : !game || !p ? (m.bot ? 'computer' : '')
-      : out ? 'out'
-      : game.over ? ''
-      : id === game.defender ? (game.taking ? 'taking' : 'defending')
-      : id === game.attacker && game.table.length === 0 ? 'attacking'
-      : p.done ? 'done'
-      : m.stalled ? 'thinking'
-      : ''
-    return place(
-      h('div', { class: `seat ${role}` },
-        h('span', { class: 'name' }, h('span', {}, m.name), p && !out ? h('b', { 'aria-label': cardCount(p.cards) }, String(p.cards)) : null),
-        role && h('span', { class: 'role' }, role),
-        host && (!m.online || m.stalled) && !m.bot && game && !game.over &&
-          h('button', { id: `cover-${id}`, 'aria-label': `Let the computer play for ${m.name}`, onclick: () => host.coverFor(id) },
-            // One line is all a small table has room for. The style sheet picks.
-            h('span', { class: 'long' }, 'Let the computer play'), h('span', { class: 'short' }, 'Autoplay')),
-      ),
-      () => table.seatOnScreen(id),
-    )
+      : gameRole(game, p) || (m.stalled && !game.over ? 'thinking' : '')
+    return seatTag(table, id, m.name, p && !game!.finished.includes(id) ? p.cards : null, role,
+      host && (!m.online || m.stalled) && !m.bot && game && !game.over &&
+        h('button', { id: `cover-${id}`, 'aria-label': `Let the computer play for ${m.name}`, onclick: () => host.coverFor(id) },
+          // One line is all a small table has room for. The style sheet picks.
+          h('span', { class: 'long' }, 'Let the computer play'), h('span', { class: 'short' }, 'Autoplay')))
   })
-  const deck = game && !game.over &&
-    place(
-      h('div', { class: 'deck' },
-        suitIcon(game.trumpCard),
-        h('span', {}, h('i', {}, 'trump, '), game.deck > 0 ? `${game.deck} left` : 'deck empty')),
-      () => table.deckOnScreen(),
-    )
-  render(labels, ...tags, deck)
-  spaceLabels()
+  if (game && !game.over) tags.push(deckTag(table, game))
+  showLabels(tags)
 }
 
 // --- Dialogs ------------------------------------------------------------------------------------
@@ -796,7 +729,7 @@ function showMenu(): void {
       toggle('autopass', 'Pass for me when I have nothing to add')),
     h('div', { class: 'row' },
       h('button', { onclick: () => void invite(room!.code) }, inviteLabel()),
-      h('button', { onclick: () => { dialog.close(); showRules() } }, 'How to play'),
+      h('button', { id: 'rules', onclick: () => { dialog.close(); showLesson() } }, 'How to play'),
       host && host.heirs.length > 0
         ? h('button', { class: 'danger', id: 'handover', onclick: () => showLeaving(host) }, 'Leave the room')
         : h('button', { class: 'danger', id: 'leave', onclick: leave }, host ? 'Close the room' : 'Leave the room'),
@@ -820,19 +753,58 @@ function showLeaving(host: HostRoom): void {
   )
 }
 
-function showRules(): void {
-  const rule = (title: string, text: string) => h('div', {}, h('h3', {}, title), h('p', {}, text))
-  openDialog(
-    h('h2', {}, 'How to play'),
-    rule('The aim', 'Get rid of your cards. The last player holding any is the durak, the fool.'),
-    rule('The deal', 'Everyone gets six cards from a full deck, twos low and aces high. The face-up card under the deck sets the trump suit. Whoever holds the lowest card attacks first.'),
-    rule('Attack', 'The attacker plays a card against the player on their left. After that, anyone but the defender can add cards of any rank already on the table, up to the number of cards the defender holds.'),
-    rule('Defend', 'Beat each card with a higher one of the same suit, or with any trump. A trump can only be beaten by a higher trump.'),
-    rule('Bounce', 'If you haven’t beaten anything yet, you can add a card of the same rank to push the whole attack to the player on your left or right. They need enough cards to answer all of it, and they can bounce it on again. It counts as your attack, so if you would attack next, you are skipped. That only applies to the very next attack. Beating an attack that was bounced to the right doesn’t earn you the next one: the turn carries on to your left.'),
-    rule('End of the round', 'Beat everything and the cards are out of the game, and you attack next. If you can’t or won’t, take every card on the table and miss your turn to attack. When you take, the others get three seconds to add another card of a rank on the table, unless they have all said they are done. If someone does, the countdown stops and you choose again: defend after all, or take.'),
-    rule('Power up', 'If you hold the two of trumps, you can swap it for the face-up trump card under the deck. You can do this at any time, even when it isn’t your turn, until that card is drawn.'),
-    rule('Drawing', 'Everyone then draws back up to six, attacker first and defender last. If the attack was bounced, the last to bounce it counts as the attacker. Once the deck is gone, play on until one player is left.'),
-  )
+// --- How to play --------------------------------------------------------------------------------
+
+/** Has the table answer to the game, rather than to the lesson. */
+function playAtTable(): void {
+  table.onHand = playCard
+  table.onTarget = playOnto
+  table.onLayout = placeLabels
+}
+
+function showLesson(): void {
+  // What has been typed on the front page should still be there afterwards.
+  const home = room ? null : [...ui.childNodes] as (Element | Text)[]
+  const { title } = document
+  dealtBefore = Boolean(room?.view?.game)
+  selected = null
+  lesson = new Lesson(lessonPage, {
+    table, toast, speak, openDialog,
+    leave: room ? 'Back to the table' : 'Close',
+    onLeave: () => {
+      endLesson()
+      if (room) return update()
+      render(ui, ...home!)
+      speak()
+      document.title = title
+      table.showHome()
+      document.getElementById('rules')?.focus()
+    },
+  })
+  document.title = 'How to play · Durak'
+  if (room) update()
+}
+
+function endLesson(): void {
+  if (!lesson) return
+  // From the start again for whoever got to the end.
+  lessonPage = lesson.page === PAGES.length - 1 ? 0 : lesson.page
+  lesson.close()
+  lesson = null
+  playAtTable()
+  catchUp(room?.view?.game)
+}
+
+/** The game goes on without waiting for the lesson, so say when it needs the reader. */
+function playBehindLesson(game: GameView | undefined): void {
+  if (!game || game.over) {
+    wasMyMove = false
+    document.title = 'How to play · Durak'
+    return lesson!.notify('')
+  }
+  callPlayer(game, optionsFor(game, room!.me))
+  if (!wasMyMove) document.title = 'How to play · Durak'
+  lesson!.notify(wasMyMove ? 'It is your move in the game.' : dealtBefore ? '' : 'The cards have been dealt.')
 }
 
 // --- Start --------------------------------------------------------------------------------------
@@ -848,9 +820,7 @@ async function start(): Promise<void> {
       h('p', { class: 'lede' }, 'This game needs WebGL, which this browser has turned off. Try another browser, or turn on hardware acceleration.')))
     return
   }
-  table.onHand = playCard
-  table.onTarget = playOnto
-  table.onLayout = placeLabels
+  playAtTable()
   table.onView = followView
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && selected && !dialog.open) {

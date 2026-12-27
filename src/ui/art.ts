@@ -87,3 +87,16 @@ export function kingsCrown(ctx: Ctx, body: string, accent: string): void {
   ctx.roundRect(-82, 50, 164, 20, 4)
   ctx.fill()
 }
+
+/** A suit to put between words. */
+export function suitIcon(suit: Suit): Element {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 100 100')
+  svg.setAttribute('role', 'img')
+  svg.setAttribute('aria-label', suit.toLowerCase())
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  path.setAttribute('d', SUIT_PATHS[suit])
+  svg.append(path)
+  svg.classList.add('suit', suit.toLowerCase())
+  return svg
+}
