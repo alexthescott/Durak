@@ -161,7 +161,8 @@ describe('rooms', () => {
     await settle()
     expect(a.guest.view!.game!.hand).toHaveLength(6)
     expect(a.guest.view!.game!.hand).not.toEqual(b.guest.view!.game!.hand)
-    expect(wire.log.join()).not.toMatch(/Hearts|Spades|Ann/)
+    // With its quotes: three letters alone do turn up in encrypted text by chance.
+    expect(wire.log.join()).not.toMatch(/Hearts|Spades|"Ann"/)
     // Even with the room code, Ben can only open the outer layer of what Ann is sent.
     const { open } = await import('../src/net/crypto')
     let opened = 0
@@ -512,9 +513,10 @@ describe('rooms', () => {
     expect(host.view.members[1]).toMatchObject({ stalled: true, online: true, bot: false })
     host.coverFor(a.guest.me)
     expect(host.view.members[1]!.stalled).toBeUndefined()
-    const { bout, table } = host.view.game!
+    // Not every move puts down a card: it may swap the trump, or take.
+    const before = structuredClone(host.view.game)
     await wait(5000)
-    expect([host.view.game!.bout, host.view.game!.table]).not.toEqual([bout, table])
+    expect(host.view.game).not.toEqual(before)
     expect(host.view.members[1]).toMatchObject({ bot: true, online: true })
     a.guest.back()
     await settle()

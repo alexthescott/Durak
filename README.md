@@ -20,7 +20,7 @@ Computer players get a name at random from a list of a thousand, and come in fou
 
 The table, the cards and the level are fixed once a game starts, and can be changed again when it is over. The speed can be changed from the menu at any time.
 
-Click a card to play it. Drag the table to look around. Your seat survives a reload. The menu has two switches just for you: a sound when it is your turn, and passing by itself when you have nothing to add.
+Click a card to play it. Drag the table to look around. Your seat survives a reload. The menu has two switches just for you: a sound when it is your turn, and passing by itself when you have nothing to add. Passing by itself is on to begin with.
 
 Phones work upright or on their side. The whole game can also be played with a keyboard or a screen reader.
 

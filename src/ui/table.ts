@@ -35,7 +35,7 @@ interface CardMesh {
   held: boolean
 }
 
-/** Swaying and moving cards are redrawn once they have moved this many CSS pixels. Less can't be seen. */
+/** Moving cards are redrawn once they have moved this many CSS pixels. Less can't be seen. */
 const VISIBLE_STEP = 0.33
 const MAX_CARDS = 64
 const CORNERS = [-1, 1].flatMap((x) => [-1, 1].map((y) => new Vector3((x * CARD_W) / 2, (y * CARD_H) / 2, 0)))
@@ -72,8 +72,6 @@ export class TableScene {
   private changed: Patch[] = []
   /** The view or the furniture changed. Cards passing the lamp may glint, but mustn't glow. */
   private glowStale = true
-  private lastTick = 0
-  private idleTimer = 0
   private frontGeometry = cardFrontGeometry()
   private theme: ThemeId = 'classic'
   private setting: Setting = SETTINGS.classic
@@ -108,7 +106,7 @@ export class TableScene {
 
     // Ours first: a press on a card must switch the controls off before they see it.
     this.listen()
-    this.view = new TableCamera(canvas, this.layout, () => this.sways)
+    this.view = new TableCamera(canvas, this.layout)
     this.view.controls.enableDamping = !this.reduceMotion.matches
     this.view.controls.addEventListener('change', () => {
       this.viewTurned = true
@@ -128,11 +126,6 @@ export class TableScene {
     }).observe(canvas.parentElement!)
     this.watchSharpness()
     this.resize()
-  }
-
-  /** Phones and anyone who asked for less motion get a still camera and an idle GPU. */
-  private get sways(): boolean {
-    return !this.reduceMotion.matches && !this.touch.matches
   }
 
   /** Moving to another screen can change how fine its pixels are, without changing the size. */
@@ -697,7 +690,6 @@ export class TableScene {
   }
 
   private wake(): void {
-    clearTimeout(this.idleTimer)
     if (!this.frame) this.frame = requestAnimationFrame(() => this.draw())
   }
 
@@ -710,8 +702,6 @@ export class TableScene {
     this.frame = 0
     if (document.hidden) return
     const now = performance.now()
-    const elapsed = Math.min(100, now - this.lastTick)
-    this.lastTick = now
 
     let animating = false
     if (this.capDrop) {
@@ -726,13 +716,10 @@ export class TableScene {
     this.view.controls.update()
     const turned = this.viewTurned
     this.viewTurned = false
-    if (this.sways && !animating && !turned) this.view.swayClock += elapsed / 1000
-    const { swayed } = this.view
-    // The sway can wait until cards have landed: redrawing everything is what makes them stutter.
-    const viewMoved = turned || this.pictureStale || (!animating && swayed >= VISIBLE_STEP)
+    const viewMoved = turned || this.pictureStale
 
     if (viewMoved) {
-      if (turned || swayed > 0) this.glowStale = true
+      if (turned) this.glowStale = true
       this.view.move()
       for (const card of this.cards.values()) if (card.settled && card.to.inHand) this.pose(card, 1)
     }
@@ -756,10 +743,6 @@ export class TableScene {
     this.changed = []
 
     if (animating || turned) this.wake()
-    else if (this.sways) {
-      // Look again roughly when the sway will next have moved far enough to see.
-      this.idleTimer = window.setTimeout(() => this.wake(), 50)
-    }
   }
 
   /** Draws the whole picture, or only what lies inside `patches`. */

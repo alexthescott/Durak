@@ -56,7 +56,6 @@ const bench = {
   },
   halt(): void {
     cancelAnimationFrame(this.inner.frame)
-    clearTimeout((this.inner as unknown as { idleTimer?: number }).idleTimer)
     this.inner.frame = 0
   },
   /** One whole frame. */
@@ -87,6 +86,8 @@ const bench = {
     info.reset()
     this.frame(shadows)
     const { calls, triangles } = info.render
+    // Or whatever is timed next would have to wait for this first.
+    this.finish()
     info.autoReset = true
     return { calls, triangles }
   },
@@ -148,10 +149,7 @@ const bench = {
   },
   /** How many pixels end up different, added up over every frame of `play`. No renderer can shade fewer. */
   countChanged(play: () => void): number {
-    const { finish, inner } = this
-    // Holds the camera still, so that only cards change anything.
-    ;(inner as unknown as { view: { sways: () => boolean } }).view.sways = () => false
-    this.frame(false)
+    const { finish } = this
     let before = this.pixels()
     let changed = 0
     this.finish = () => {
@@ -210,9 +208,6 @@ const bench = {
         if (![120, 240, 400, 1000].includes(t)) continue
         const part = this.pixels()
         // Same instant again, all of it. Nothing has moved, so only the method differs.
-        // (Undrawn sway is under a third of a pixel, but it is still a different view.)
-        const { view } = inner as unknown as { view: { swayClock: number; swayDrawn: number } }
-        view.swayClock = view.swayDrawn
         Object.assign(inner, { shadowsStale: true, pictureStale: true })
         inner.draw()
         this.halt()
@@ -246,9 +241,6 @@ const bench = {
     performance.now = () => clock
     const settle = () => {
       for (let i = 0; i < 4; i++) (clock += 1000), inner.draw(), this.halt()
-      // Swaying in between would move the picture.
-      const { view } = inner as unknown as { view: { swayClock: number } }
-      view.swayClock = 0
       Object.assign(inner, { pictureStale: true })
       inner.draw()
       this.halt()

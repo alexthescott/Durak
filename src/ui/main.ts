@@ -549,7 +549,7 @@ let passing = ''
 const passKey = (game: GameView) => [game.bout, game.defender, tableRanks(game.table).size].join()
 
 /**
- * Passes for players who asked for that, whenever they have nothing to add. It waits a moment that
+ * Passes for players who have nothing to add, unless they switched that off. It waits a moment that
  * varies, like someone checking their cards, or the speed would give away what they hold.
  */
 function passByItself({ canDone, attacks }: Options): void {

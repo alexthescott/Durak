@@ -8,11 +8,14 @@ const PREFS = {
 } as const
 export type Pref = keyof typeof PREFS
 
-export const isOn = (pref: Pref): boolean => localStorage.getItem(PREFS[pref]) === 'on'
-export function setPref(pref: Pref, on: boolean): void {
-  if (on) localStorage.setItem(PREFS[pref], 'on')
-  else localStorage.removeItem(PREFS[pref])
+/** What is on until the player says otherwise. */
+const ON_AT_FIRST: readonly Pref[] = ['autopass']
+
+export const isOn = (pref: Pref): boolean => {
+  const chosen = localStorage.getItem(PREFS[pref])
+  return chosen === null ? ON_AT_FIRST.includes(pref) : chosen === 'on'
 }
+export const setPref = (pref: Pref, on: boolean): void => localStorage.setItem(PREFS[pref], on ? 'on' : 'off')
 
 /** Phones have a share sheet people know. On computers, copying the link is quicker. */
 export const canShare = (): boolean => 'share' in navigator && matchMedia('(pointer: coarse)').matches

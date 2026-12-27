@@ -12,7 +12,7 @@ const canvas = () => {
 function frame(width: number, height: number) {
   const layout = new Layout(FOV)
   layout.resize(width, height)
-  const view = new TableCamera(canvas(), layout, () => false)
+  const view = new TableCamera(canvas(), layout)
   view.reset()
   return { layout, view }
 }

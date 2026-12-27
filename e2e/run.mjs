@@ -115,6 +115,13 @@ try {
 
   await alex.click('#menu')
   assert.equal(await alex.locator('dialog select, [id^=menu-level]').count(), 0, 'the look or the level can change during a game')
+  // On unless switched off, and that is remembered.
+  assert.equal(await alex.isChecked('#pref-autopass'), true, 'passing by itself is off to begin with')
+  await alex.click('#pref-autopass')
+  await alex.click('dialog > button')
+  await alex.click('#menu')
+  assert.equal(await alex.isChecked('#pref-autopass'), false, 'switching off passing by itself is forgotten')
+  await alex.click('#pref-autopass')
   await alex.click('dialog > button')
 
   // Whoever opens does it with a real pointer on the 3D card.
@@ -170,6 +177,8 @@ try {
   await press(alex.locator('#start'))
   for (const p of everyone) await p.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 6)
   log('dealt a second game')
+  // From here on nobody passes by themselves: once everyone has, taking doesn't wait for anyone.
+  for (const p of everyone) await p.evaluate(() => localStorage.setItem('durak:autopass', 'off'))
 
   // Whoever opens plays with the keyboard alone, and keeps their place in the hand.
   let first
