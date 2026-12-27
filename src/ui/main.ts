@@ -544,7 +544,7 @@ function showGame(game: GameView): void {
   const { me } = room!
   const options = optionsFor(game, me)
   if (selected && !options.defences.has(selected) && !options.bounces.has(selected)) selected = null
-  table.update(game, me, options, selected)
+  table.update(game, me, options, selected, true, isOn('highlight'))
 
   if (game.over) $('toast').classList.remove('show')
   else if (game.bout > lastBout && lastBout > 0 && game.last) toast(boutLine(game, me, nameOf))
@@ -637,7 +637,7 @@ function handKeys(game: GameView, options: Options): HTMLElement {
     h('div', { role: 'group', 'aria-label': 'Your hand' },
       ...targets.map((c) => key(c, `target-${c}`, `Beat the ${cardName(c)}`, () => playOnto(c), false)),
       ...game.hand.map((c) => {
-        const playable = options.attacks.has(c) || options.defences.has(c) || options.bounces.has(c)
+        const playable = isOn('highlight') && (options.attacks.has(c) || options.defences.has(c) || options.bounces.has(c))
         return key(c, `card-${c}`, `${cardName(c)}${playable ? ', playable' : ''}`, () => playCard(c), true)
       }),
     ),
@@ -726,7 +726,8 @@ function showMenu(): void {
     h('h3', {}, 'For you'),
     h('div', {},
       toggle('nudge', 'vibrate' in navigator && canShare() ? 'Sound and buzz when it is your turn' : 'Play a sound when it is your turn'),
-      toggle('autopass', 'Pass for me when I have nothing to add')),
+      toggle('autopass', 'Pass for me when I have nothing to add'),
+      toggle('highlight', 'Highlight the cards I can play')),
     h('div', { class: 'row' },
       h('button', { onclick: () => void invite(room!.code) }, inviteLabel()),
       h('button', { id: 'rules', onclick: () => { dialog.close(); showLesson() } }, 'How to play'),

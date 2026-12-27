@@ -26,7 +26,7 @@ The table, the cards and the level are fixed once a game starts, and can be chan
 
 New to the game? **How to play**, on the front page and in the menu, teaches every rule at the table, one page at a time, with the cards playing along. It ends with what you need to play with a pack of your own.
 
-Click a card to play it. Drag the table to look around. Your seat survives a reload. The menu has two switches just for you: a sound when it is your turn, and passing by itself when you have nothing to add. Passing by itself is on to begin with.
+Click a card to play it. Drag the table to look around. Your seat survives a reload. The menu has three switches just for you: a sound when it is your turn, passing by itself when you have nothing to add, and highlighting the cards you can play. The last two are on to begin with.
 
 Phones work upright or on their side. The whole game can also be played with a keyboard or a screen reader.
 

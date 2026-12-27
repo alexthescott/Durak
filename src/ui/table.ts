@@ -99,6 +99,8 @@ export class TableScene {
   private me = ''
   private options: Options | null = null
   private selected: Card | null = null
+  /** Whether the player wants to see which cards can be played. */
+  private highlight = true
   private hovered: Card | null = null
   private handSlots: HandSlot[] = []
 
@@ -237,8 +239,8 @@ export class TableScene {
     this.resize()
   }
 
-  /** `deal` says whether a new game may begin with the cards being dealt. */
-  update(game: GameView, me: string, options: Options, selected: Card | null, deal = true): void {
+  /** `deal` says whether a new game may begin with the cards being dealt, `highlight` whether to show what can be played. */
+  update(game: GameView, me: string, options: Options, selected: Card | null, deal = true, highlight = true): void {
     const before = this.game
     const fresh = !before || game.bout < before.bout || (before.over !== undefined && !game.over)
     if (fresh) this.clear()
@@ -248,6 +250,7 @@ export class TableScene {
     this.game = game
     this.options = options
     this.selected = selected
+    this.highlight = highlight
     if (this.hovered && !game.hand.includes(this.hovered)) this.hovered = null
 
     const dealing = deal && fresh && game.bout === 1 && game.table.length === 0 && !game.over
@@ -598,18 +601,18 @@ export class TableScene {
     if (front.color.getHex() + front.emissive.getHex() * 2 ** 24 !== before) this.touchUp(card)
   }
 
-  /** Dims cards that can't be played and marks the attacks the chosen card can beat. */
+  /** Dims cards that can't be played, unless the player switched that off, and marks the attacks the chosen card can beat. */
   private shade(): void {
     const { game, options } = this
     if (!game || !options) return
     // While others are being attacked your hand shows what you could add, even if that is nothing.
     const contributing = options.role === 'attack' && game.table.length > 0
-    const deciding = options.canTake || options.attacks.size > 0 || contributing
+    const dimming = this.highlight && (options.canTake || options.attacks.size > 0 || contributing)
     const { dark } = DESIGNS[this.back]
     for (const card of game.hand) {
       const playable = options.attacks.has(card) || options.defences.has(card) || options.bounces.has(card)
       // Your hand is outside the pool of lamplight, so it needs a little help to read as white.
-      if (!deciding || playable) this.tint(card, '#ffffff', dark ? '#403e3a' : '#2e2d2a')
+      if (!dimming || playable) this.tint(card, '#ffffff', dark ? '#403e3a' : '#2e2d2a')
       else this.tint(card, dark ? '#73737c' : '#8d8d99', '#08080a')
     }
     for (const { attack, defence } of game.table) {
@@ -617,7 +620,8 @@ export class TableScene {
     }
     // The two may have come straight from your hand, where it could have been dimmed.
     this.tint(game.trumpCard, '#ffffff', '#000000')
-    const pointed = this.selected ?? this.hovered
+    // Pointing at a card would otherwise still give away whether it can be played.
+    const pointed = this.selected ?? (this.highlight ? this.hovered : null)
     const targets = (pointed && options.defences.get(pointed)) ?? []
     targets.forEach((target, i) => {
       if (!this.outlines[i]) {

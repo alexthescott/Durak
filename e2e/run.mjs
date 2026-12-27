@@ -135,6 +135,16 @@ try {
   let opener
   for (const p of everyone) if ((await p.locator('.keys button', { hasText: 'playable' }).count()) === 6) opener = p
   assert.ok(opener, 'nobody can open')
+  const playable = opener.locator('.keys button', { hasText: 'playable' })
+  for (const [on, count] of [[false, 0], [true, 6]]) {
+    await opener.click('#menu')
+    await opener.click('#pref-highlight')
+    assert.equal(await opener.isChecked('#pref-highlight'), on)
+    await opener.click('dialog > button')
+    assert.equal(await playable.count(), count, `highlighting is ${on ? 'on' : 'off'}, but ${await playable.count()} cards are called playable`)
+  }
+  log('highlighting the playable cards can be switched off and on again')
+
   await opener.mouse.move(280, 350)
   await opener.mouse.down()
   await opener.mouse.up()

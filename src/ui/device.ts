@@ -5,11 +5,13 @@ const PREFS = {
   nudge: 'durak:nudge',
   /** Say "nothing to add" by itself when there is nothing to add. */
   autopass: 'durak:autopass',
+  /** Make the cards that can be played stand out from the rest of the hand. */
+  highlight: 'durak:highlight',
 } as const
 export type Pref = keyof typeof PREFS
 
 /** What is on until the player says otherwise. */
-const ON_AT_FIRST: readonly Pref[] = ['autopass']
+const ON_AT_FIRST: readonly Pref[] = ['autopass', 'highlight']
 
 export const isOn = (pref: Pref): boolean => {
   const chosen = localStorage.getItem(PREFS[pref])
