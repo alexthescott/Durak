@@ -28,7 +28,7 @@ const errors = []
 async function person(name) {
   const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce' })
   const page = await context.newPage()
-  page.setDefaultTimeout(15_000)
+  page.setDefaultTimeout(30_000)
   page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
   return page
 }
@@ -135,6 +135,8 @@ try {
   log('a guest who becomes the host is not left with the menu of a guest')
 
   // The front page has the most to fit, and an invitation has the most on it.
+  // Drawing it takes a slow computer seconds, so the other two stop drawing theirs.
+  await Promise.all([sam.close(), kim.close()])
   await alex.goto('about:blank')
   await alex.goto(`${url}#ABC234`)
   for (const [width, height] of [[844, 390], [390, 844], [667, 375], [375, 667], [450, 500], [653, 280]]) {
@@ -145,8 +147,11 @@ try {
       const first = home.querySelector('h1').getBoundingClientRect()
       home.scrollTop = 9999
       const last = [...home.querySelectorAll('button')].at(-1).getBoundingClientRect()
+      window.measured = { top: first.top, bottom: last.bottom, width: innerWidth, height: innerHeight }
       return first.top >= 0 && last.bottom <= innerHeight
-    }, null, { timeout: 5000 })
+    }).catch(async (err) => {
+      throw new Error(`the front page does not fit ${width} by ${height}: ${JSON.stringify(await alex.evaluate(() => window.measured))}`, { cause: err })
+    })
   }
   log('all of the front page can be reached, whichever way the phone is held')
 
