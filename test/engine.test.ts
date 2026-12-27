@@ -405,6 +405,50 @@ describe('bouncing', () => {
     expect([g.attacker, g.defender]).toEqual(['a', 'b'])
   })
 
+  it('lets the bouncer attack next when their only opponent takes', () => {
+    const duel = () => setup([['Clubs5', 'Spades5', 'Clubs9'], ['Diamonds5', 'Hearts5', 'Diamonds6', 'Diamonds7']])
+    const once = run(duel(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')], ['a', take()])
+    expect([once.attacker, once.defender]).toEqual(['b', 'a'])
+    expect(once.last!.skipped).toBeUndefined()
+    // Sent back again: now a is the bouncer, and b, who bounced too, is the one who takes.
+    const twice = run(duel(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')], ['a', bounce('Spades5', 'b')], ['b', take()])
+    expect([twice.attacker, twice.defender]).toEqual(['a', 'b'])
+    expect(twice.last!.skipped).toBeUndefined()
+  })
+
+  it('skips nobody when both of two players bounced and the attack is beaten', () => {
+    const g = run(
+      setup([['Clubs5', 'Spades5', 'Clubs9'], ['Diamonds5', 'Hearts3', 'Hearts4', 'Hearts6', 'Diamonds7']]),
+      ['a', attack('Clubs5')],
+      ['b', bounce('Diamonds5', 'a')],
+      ['a', bounce('Spades5', 'b')],
+      ['b', defend('Hearts3', 'Clubs5')],
+      ['b', defend('Hearts4', 'Diamonds5')],
+      ['b', defend('Hearts6', 'Spades5')],
+      ['a', done],
+    )
+    expect([g.attacker, g.defender]).toEqual(['b', 'a'])
+    expect(g.last).toMatchObject({ kind: 'beaten' })
+    expect(g.last!.skipped).toBeUndefined()
+  })
+
+  it('never skips all the way round to whoever took', () => {
+    // b and c both bounce it on, and a takes. Skipping both would let a attack, so b does.
+    const g = run(
+      setup([
+        ['Clubs5', 'Clubs6', 'Clubs7', 'Clubs8'],
+        ['Diamonds5', 'Diamonds6', 'Diamonds7'],
+        ['Spades5', 'Spades6', 'Spades7'],
+      ]),
+      ['a', attack('Clubs5')],
+      ['b', bounce('Diamonds5', 'c')],
+      ['c', bounce('Spades5', 'a')],
+      ['a', take()],
+    )
+    expect([g.attacker, g.defender]).toEqual(['b', 'c'])
+    expect(g.last!.skipped).toBeUndefined()
+  })
+
   it('costs nothing once the next attack has gone to someone else', () => {
     // b bounces left to c, who takes. d attacks a, who takes, and then b attacks as usual.
     let later = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', take()])

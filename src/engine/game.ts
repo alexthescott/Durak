@@ -5,7 +5,8 @@
  * their left, anyone else may pile on cards of ranks already on the table, and the bout ends
  * when the defender takes the table or every attack is beaten and nobody wants to add more.
  * A defender who hasn't beaten anything yet may instead bounce the attack to a neighbour by
- * adding a card of the same rank, but then can't be the one to open the very next bout.
+ * adding a card of the same rank, but then can't be the one to open the very next bout, unless that
+ * would hand it to whoever just took the table.
  */
 import { beats, fullDeck, rankOf, shuffle, sortHand, strength, suitOf } from './cards'
 import type { Card, RandomInt, Suit } from './cards'
@@ -337,18 +338,25 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   }
   // A defender who held attacks next, unless the attack was bounced to them from their left: the
   // turn has already gone past them, so it carries on. (If they bounced too, they are skipped for
-  // that below.) One who took misses that turn, which also pays for a bounce.
+  // that below.) One who took misses that turn.
   // Bouncing only matters here: anyone who wasn't about to attack owes nothing in later bouts.
-  if (kind === 'taken') bouncers.delete(defender.id)
   const attacksNext = kind === 'beaten' && defender.hand.length > 0 && (!sentBack || bouncers.has(defender.id))
-  let next = attacksNext ? defender : player(game, nextWithCards(game, defender.id))
-  const skipped: string[] = []
-  while (bouncers.delete(next.id)) {
-    skipped.push(next.id)
-    next = player(game, nextWithCards(game, next.id))
+  const due = attacksNext ? defender.id : nextWithCards(game, defender.id)
+  let next = due
+  let skipped: string[] = []
+  while (bouncers.has(next)) {
+    skipped.push(next)
+    next = nextWithCards(game, next)
+    // Taking is the greater penalty, so a skip never hands the attack to whoever took: with two
+    // players, a bounce that is taken costs nothing. Nor does it if everyone with cards bounced.
+    if (next === due || (kind === 'taken' && next === defender.id)) {
+      next = due
+      skipped = []
+      break
+    }
   }
   if (skipped.length > 0) game.last.skipped = skipped
-  game.attacker = next.id
+  game.attacker = next
   game.defender = nextWithCards(game, game.attacker)
 }
 

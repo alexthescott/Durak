@@ -102,11 +102,12 @@ describe('what the pages claim', () => {
     expect(end('right').table.at(-1)).toMatchObject({ bouncedTo: 'vera', bouncedRight: true })
     expect(end('skipped')).toMatchObject({ attacker: 'anna', defender: 'boris', last: { skipped: ['you'] } })
   })
-  it('has Anna attack again with two players, whether she beats the bounce or takes it', () => {
+  it('has Anna attack again with two players if she beats the bounce, and you if she takes it', () => {
     expect(end('pair').attacker).toBe('anna')
     const bounced = positions(at('pair'))[2]!
     const taken = play(play(bounced, 'anna', { type: 'take', bout: 2 }), 'you', { type: 'done', bout: 2, ranks: 1, defender: 'anna' })
-    expect(taken).toMatchObject({ attacker: 'anna', last: { kind: 'taken', skipped: ['you'] } })
+    expect(taken).toMatchObject({ attacker: 'you', defender: 'anna', last: { kind: 'taken' } })
+    expect(taken.last!.skipped).toBeUndefined()
   })
   it('gets you out, and makes Vera the fool', () => {
     expect(end('out').finished).toContain('you')
