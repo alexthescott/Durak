@@ -26,7 +26,8 @@ const url = `http://localhost:${PORT}/`
 const errors = []
 
 async function person(name) {
-  const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce' })
+  // Fewer pixels are quicker to draw, and nothing here depends on how sharp it is.
+  const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce', deviceScaleFactor: 0.5 })
   const page = await context.newPage()
   page.setDefaultTimeout(30_000)
   page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
@@ -108,7 +109,8 @@ try {
 
   // Turned while a card is on its way, there and back, and the cards are still where they look to be.
   for (const [width, height] of [[390, 844], [844, 390], [320, 568], [844, 390]]) await opener.setViewportSize({ width, height })
-  await opener.waitForTimeout(500)
+  // The one opponent sits in the middle, so their name says when the table has caught up. That can take a while.
+  await opener.waitForFunction(() => document.querySelector('.seat').style.transform.startsWith('translate(422px'))
   await opener.mouse.click(422, 350)
   await opener.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 5)
   const tag = () => opener.locator('.seat').first().evaluate((el) => el.style.transform)
