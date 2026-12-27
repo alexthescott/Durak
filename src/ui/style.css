@@ -27,6 +27,7 @@ body {
   overscroll-behavior: none;
 }
 #app { position: fixed; inset: 0; }
+#stage { position: absolute; inset: 0; }
 #table { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
 /* Zoomed in, pinches on the table go to the page, so that it can always be zoomed out again. */
 .zoomed #table { touch-action: manipulation !important; }
@@ -203,6 +204,44 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
   opacity: 0; transition: opacity 0.15s, transform 0.15s; pointer-events: none; width: max-content; max-width: calc(100% - 24px); text-align: center; z-index: 3;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* How to play. The text has its own side of the window, and the table gets the rest. */
+.teaching { --lesson: clamp(236px, 34vw, 420px); }
+.teaching #stage { left: calc(var(--lesson) + var(--left)); }
+.lesson {
+  position: absolute; inset: 0 auto 0 0; width: calc(var(--lesson) + var(--left)); padding: 12px 22px max(16px, env(safe-area-inset-bottom)) calc(22px + var(--left));
+  display: flex; flex-direction: column; gap: 10px; background: var(--panel); pointer-events: auto;
+}
+.lesson header, .lesson footer { display: flex; justify-content: space-between; gap: 10px; }
+.lesson header button { min-height: 40px; padding-inline: 0; font-size: 16px; }
+.lesson footer button { flex: 1; }
+.lesson .notice { margin: 0; padding: 6px 12px 8px; }
+/* The padding leaves space for focus outlines. */
+.lesson-text { flex: 1; min-height: 0; overflow: hidden auto; margin-inline: -6px; padding: 6px; display: grid; align-content: start; gap: 12px; }
+.lesson-text.unread { mask-image: linear-gradient(#000 calc(100% - 44px), transparent); }
+.lesson-text h2 { margin-top: -10px; }
+.lesson-text p { text-wrap: pretty; }
+.lesson-text ol { padding-left: 1.3em; display: grid; gap: 7px; }
+.lesson .card { white-space: nowrap; font-weight: 700; }
+.lesson .card .suit { width: 0.85em; height: 0.85em; margin-left: 1px; vertical-align: -0.08em; }
+.rules ul { list-style: none; padding: 0; }
+.rules button { min-height: 44px; padding-inline: 0; text-align: left; white-space: normal; }
+.rules [aria-current] { color: var(--accent); font-weight: 700; }
+@media (min-width: 1100px) and (min-height: 640px) { .lesson-text { font-size: 20px; gap: 16px; } }
+@media (orientation: portrait) {
+  .teaching { --lesson: clamp(230px, 42dvh, 440px); }
+  .teaching #stage { left: 0; bottom: var(--lesson); }
+  .lesson { inset: auto 0 0; width: auto; height: var(--lesson); padding: 6px 18px max(12px, env(safe-area-inset-bottom)); gap: 4px; }
+}
+@media (max-width: 480px), (max-height: 500px) {
+  .lesson { font-size: 16px; line-height: 1.32; }
+  .lesson h2 { font-size: 22px; }
+  .lesson-text { gap: 8px; }
+  .lesson .chapter { display: none; }
+  .lesson-text h2 { margin-top: 0; }
+  .lesson header button { min-height: 36px; font-size: 15px; }
+}
+@media (max-height: 500px) and (orientation: landscape) { .lesson { padding: 4px 14px 10px calc(14px + var(--left)); gap: 4px; } }
 
 dialog { margin: auto; width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 32px); overflow: auto; border: 0; border-radius: 18px; padding: 26px; background: var(--panel); color: var(--paper); }
 dialog[open] { display: grid; gap: 16px; }

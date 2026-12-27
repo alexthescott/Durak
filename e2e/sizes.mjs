@@ -42,7 +42,7 @@ function inspect() {
   const scroller = (el) => {
     for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p
   }
-  for (const el of shown(modal ? ['button', 'input', 'h2'].map((el) => `#${modal.id} ${el}`).join() : '#ui button, #ui input, #labels button, .status, .seat, .deck, .home h1, .panel h2')) {
+  for (const el of shown(modal ? ['button', 'input', 'h2'].map((el) => `#${modal.id} ${el}`).join() : '#ui button, #ui input, #labels button, .status, .seat, .deck, .home h1, .panel h2, .lesson h2')) {
     const pane = scroller(el)
     if (pane) {
       const p = pane.getBoundingClientRect()
@@ -62,7 +62,7 @@ function inspect() {
   for (const el of shown('#labels > *')) if (!el.style.transform) out.push(`${name(el)} has no place on the table`)
   if (!modal) {
     // The panel of the lobby and of the result may cover names. Buttons to press come first there.
-    const boxes = shown('.controls button, .status, .top button, .seat, .deck').map((el) => [el, el.getBoundingClientRect()])
+    const boxes = shown('.controls button, .status, .top button, .seat, .deck, .lesson').map((el) => [el, el.getBoundingClientRect()])
     boxes.forEach(([a, p], i) => {
       for (const [b, q] of boxes.slice(i + 1)) {
         if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${name(a)} overlaps ${name(b)}`)
@@ -133,6 +133,68 @@ async function arrange(page, code, change) {
 try {
   // Independent of each other, so they run side by side.
   const parts = [
+    async (page) => {
+      await page.goto(url)
+      await page.fill('#name', 'Half typed')
+      await page.click('#rules')
+      const title = () => page.textContent('.lesson h2')
+      // On a small phone, so that some pages need scrolling. Nobody should get past text they haven't seen.
+      await page.setViewportSize({ width: 360, height: 640 })
+      const seen = []
+      for (let i = 0; i < 200 && (await page.locator('.lesson').count()); i++) {
+        const now = await page.evaluate(() => {
+          const el = document.querySelector('.lesson-text')
+          return { title: el.querySelector('h2').textContent, left: el.scrollHeight - el.clientHeight - el.scrollTop, next: document.querySelector('#lesson-next').textContent }
+        })
+        assert.equal(now.next === 'More', now.left > 8, `${now.title}: ${now.next} with ${now.left} pixels to go`)
+        if (seen.at(-1) !== now.title) {
+          seen.push(now.title)
+          for (const p of await page.evaluate(inspect)) problems.push(`lesson, ${now.title}: ${p}`)
+          await page.evaluate(() => { document.querySelector('.lesson-text').scrollTop = 0 })
+        }
+        await page.click('#lesson-next')
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      }
+      assert.ok(seen.length > 25 && seen.at(-1) === 'One round, start to finish', `the lesson stopped at ${seen.at(-1)}`)
+      assert.equal(await page.inputValue('#name'), 'Half typed', 'the lesson lost what was typed')
+      log(`${seen.length} pages of the lesson, by pressing Next`)
+
+      const open = async (id) => {
+        await page.click('#lesson-list')
+        await page.click(`#rule-${id}`)
+      }
+      await page.click('#rules')
+      for (const [i, id] of ['attack', 'onward'].entries()) {
+        await open(id)
+        await everySize(page, `lesson, ${id}`, SIZES.filter((_, n) => n % 2 === i))
+      }
+      await page.click('#lesson-list')
+      await everySize(page, 'list of rules', SIZES.slice(4, 8))
+      await page.click('#rule-attack')
+      // The card that is raised can be played instead of pressing Next: the third of six.
+      await page.setViewportSize({ width: 1280, height: 720 })
+      await page.waitForFunction(() => document.querySelector('.lesson').textContent.includes('Vera'))
+      await page.waitForTimeout(1500)
+      const box = await page.locator('#table').boundingBox()
+      await page.mouse.click(box.x + box.width * 0.42, box.y + box.height - 60)
+      assert.equal(await title(), 'Beating a card')
+      await page.keyboard.press('ArrowLeft')
+      assert.equal(await title(), 'Attacking')
+
+      // The lesson can be opened from a room too, and says when the game needs you.
+      await page.keyboard.press('Escape')
+      const code = await host(page)
+      await deal(page)
+      await arrange(page, code, () => {})
+      await page.click('#menu')
+      await page.click('#rules')
+      await page.waitForSelector('.lesson >> text=It is your move')
+      await everySize(page, 'lesson during a game', SIZES.slice(0, 4))
+      await page.click('#lesson-leave')
+      await page.waitForSelector('#take')
+      assert.equal(await page.locator('#app.teaching, .lesson').count(), 0)
+      await everySize(page, 'back in the game', SIZES.slice(0, 2))
+    },
     async (page) => {
       await page.goto(url)
       await everySize(page, 'front page', SIZES.filter((_, i) => i % 2))
