@@ -75,7 +75,8 @@ async function person() {
   // Only the layout matters here, and fewer pixels are quicker to draw.
   const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce', deviceScaleFactor: 0.5 })
   const page = await context.newPage()
-  page.setDefaultTimeout(20_000)
+  // Three pages at once share a processor that also has to do the work of a graphics card.
+  page.setDefaultTimeout(60_000)
   page.on('pageerror', (e) => errors.push(e.message))
   return page
 }
