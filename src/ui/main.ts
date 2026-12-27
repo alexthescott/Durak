@@ -598,12 +598,25 @@ function passByItself({ canDone, attacks }: Options): void {
   }, 1000 + Math.random() * 2000)
 }
 
+/**
+ * On a phone on its side the style sheet limits how tall the line of text can be, so a long one
+ * gets smaller letters. Everywhere else it can be as tall as it needs, and nothing happens here.
+ */
+const fitText = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    const text = target.querySelector<HTMLElement>('.status')
+    if (!text) continue
+    text.style.fontSize = ''
+    for (let size = 15; size >= 11 && text.scrollHeight > text.clientHeight; size--) text.style.fontSize = `${size}px`
+  }
+})
+
 function controls(game: GameView, options: Options, myMove: boolean): HTMLElement {
   const { bout } = game
   // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
   const ways = (selected && options.bounces.get(selected)) || []
   const canSwap = options.canSwap && ways.length === 0
-  return h('section', { class: 'controls' },
+  const section = h('section', { class: 'controls' },
     h('p', { class: myMove ? 'status mine' : 'status' },
       game.taking && h('span', { id: 'clock', 'aria-hidden': 'true' }, takeSeconds()),
       statusLine(game, room!.me, options, selected, nameOf)),
@@ -622,6 +635,9 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
       h('button', { id: 'swap', class: 'power', onclick: swapTrump, 'aria-label': `Swap your 2 for the ${cardName(game.trumpCard)}` },
         `Swap 2 for ${rankShort(rankOf(game.trumpCard))}`),
   )
+  // The section keeps its size whatever the letters do, so this doesn't set itself off.
+  fitText.observe(section)
+  return section
 }
 
 /** The table and hand again as text and real buttons, for keyboards and screen readers. The 3D cards are aria-hidden. */

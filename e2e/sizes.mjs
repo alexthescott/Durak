@@ -61,6 +61,10 @@ function inspect() {
       if (!el.contains(top)) out.push(`${name(el)} is covered by ${name(top)}`)
     }
     if (el.matches('.controls button') && el.scrollWidth > el.clientWidth + 1) out.push(`${name(el)} is cut short`)
+    if (el.matches('.status') && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) out.push(`${name(el)} spills over`)
+    // On a phone on its side the text goes beside the hand, which has all but --side of the width in layout.ts.
+    const side = Math.max(0, W / 2 - 450) + Math.min(205, W * 0.27)
+    if (el.matches('.status') && W >= 540 && H <= 500 && b.right > side + 1) out.push(`${name(el)} covers the hand`)
     if (el.matches('.seat') && [...el.children].some((c) => c.getBoundingClientRect().right > b.right + 1)) out.push(`${name(el)} spills over`)
   }
   for (const el of shown('#labels > *')) if (!el.style.transform) out.push(`${name(el)} has no place on the table`)
@@ -262,6 +266,15 @@ try {
       })
       assert.equal(await page.locator('.controls button').count(), 1)
       await everySize(page, 'attacking with nothing to swap')
+
+      await arrange(page, code, ({ game, members, me, left }) => {
+        members[1].name = 'WWWWWWWWWWWWWWWW'
+        Object.assign(game, { attacker: me, defender: left })
+        game.table = [['Diamonds9', 'Diamonds10'], ['Spades9', 'Spades11'], ['Hearts10', 'Hearts12'], ['Spades10', 'Spades13']].map(([attack, defence]) => ({ attack, by: me, defence }))
+        game.players[0].done = false
+      })
+      assert.match(await page.textContent('.status'), /9, 10, J, Q or K against W/)
+      await everySize(page, 'as much to read as there can be')
 
       await arrange(page, code, ({ room, game, members, me }) => {
         const [gone] = members.splice(2, 1)

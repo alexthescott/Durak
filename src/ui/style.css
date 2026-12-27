@@ -170,7 +170,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 @media (max-aspect-ratio: 7999/10000) {
   .controls { bottom: calc(clamp(112px, 23.5dvh, 150px) + 30px + var(--raise)); }
 }
-.status { font-size: 20px; line-height: 1.2; color: var(--soft); text-wrap: balance; padding: 9px 16px 11px; border-radius: 10px; background: var(--veil); }
+.status { min-width: 0; overflow-wrap: anywhere; font-size: 20px; line-height: 1.2; color: var(--soft); text-wrap: balance; padding: 9px 16px 11px; border-radius: 10px; background: var(--veil); }
 .status.mine { color: #fff; font-weight: 700; }
 #clock { display: inline-block; min-width: 1.6em; margin-right: 10px; padding: 0 0.4em 2px; border-radius: 7px; background: var(--accent); color: var(--ink); font-weight: 700; text-align: center; }
 /* The same as `narrow` in layout.ts, which keeps the table clear of both rows. */
@@ -180,8 +180,8 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
   .controls button { padding: 3px 12px 5px; white-space: normal; line-height: 1.1; }
   .controls button:only-of-type { grid-column: 1 / -1; }
 }
-/* The smallest phones, with the bars of the browser showing. */
-@media (max-width: 539px) and (max-height: 480px) {
+/* The smallest phones, with the bars of the browser showing, and low windows. On its side a phone has its own rules below. */
+@media (max-width: 759px) and (max-height: 520px) {
   .controls { gap: 4px 10px; }
   .controls .status { padding: 3px 10px 5px; font-size: 15px; }
   .controls button { min-height: 40px; padding-block: 4px 6px; }
@@ -303,7 +303,7 @@ dialog h3 + p { color: var(--soft); }
     padding: 0;
     height: calc(max(84px, 27dvh) + 22px);
   }
-  .controls .status { grid-row: 1 / span 4; align-self: center; justify-self: start; margin: 0 4px 0 calc(10px + var(--left)); padding: 6px 11px 8px; font-size: 16px; }
+  .controls .status { grid-row: 1 / span 4; align-self: center; justify-self: start; margin: 0 4px 0 calc(10px + var(--left)); padding: 6px 11px 8px; font-size: 16px; max-height: max(84px, 27dvh); }
   .controls button { grid-column: 3; justify-self: end; margin: 0 calc(10px + var(--right)) 0 4px; padding: 3px 12px 5px; font-size: 16px; min-height: 44px; white-space: normal; line-height: 1.15; }
   .banner, #toast { top: calc(8px + var(--top)); font-size: 16px; }
   .lobby { padding: 12px 18px; gap: 8px; }
