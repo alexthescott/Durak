@@ -251,6 +251,18 @@ try {
       })
       await everySize(page, 'attacking')
 
+      await arrange(page, code, ({ game, me, left }) => {
+        Object.assign(game, { attacker: me, defender: left })
+        game.table = [{ attack: 'Diamonds9', by: me, defence: 'Diamonds10' }]
+        // Without the two of trumps there is nothing to swap, which leaves a single button.
+        const [{ hand }] = game.players
+        const two = hand.indexOf('Clubs2')
+        ;[hand[two], game.deck[1]] = [game.deck[1], hand[two]]
+        game.players[0].done = false
+      })
+      assert.equal(await page.locator('.controls button').count(), 1)
+      await everySize(page, 'attacking with nothing to swap')
+
       await arrange(page, code, ({ room, game, members, me }) => {
         const [gone] = members.splice(2, 1)
         // Joined after the deal, in the place of someone who left.

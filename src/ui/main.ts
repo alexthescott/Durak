@@ -603,7 +603,7 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
   // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
   const ways = (selected && options.bounces.get(selected)) || []
   const canSwap = options.canSwap && ways.length === 0
-  return h('section', { class: ways.length > 0 || canSwap ? 'controls many' : 'controls' },
+  return h('section', { class: 'controls' },
     h('p', { class: myMove ? 'status mine' : 'status' },
       game.taking && h('span', { id: 'clock', 'aria-hidden': 'true' }, takeSeconds()),
       statusLine(game, room!.me, options, selected, nameOf)),

@@ -160,12 +160,12 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   padding: 0 12px;
   min-height: 46px;
 }
 .controls button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.controls.many { flex-wrap: wrap; gap: 8px 14px; }
 /* Upright is anything narrower than 4 to 5, the same as `portrait` in layout.ts. */
 @media (max-aspect-ratio: 7999/10000) {
   .controls { bottom: calc(clamp(112px, 23.5dvh, 150px) + 30px + var(--raise)); }
@@ -175,16 +175,16 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 #clock { display: inline-block; min-width: 1.6em; margin-right: 10px; padding: 0 0.4em 2px; border-radius: 7px; background: var(--accent); color: var(--ink); font-weight: 700; text-align: center; }
 /* The same as `narrow` in layout.ts, which keeps the table clear of both rows. */
 @media (max-width: 759px) and (min-height: 501px), (max-width: 539px) {
-  .controls.many { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); justify-content: center; justify-items: center; }
-  .controls.many .status { grid-column: 1 / -1; padding: 6px 12px 8px; font-size: 17px; }
-  .controls.many button { padding: 3px 12px 5px; white-space: normal; line-height: 1.1; }
-  .controls.many button:only-of-type { grid-column: 1 / -1; }
+  .controls { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); justify-content: center; justify-items: center; }
+  .controls .status { grid-column: 1 / -1; padding: 6px 12px 8px; font-size: 17px; }
+  .controls button { padding: 3px 12px 5px; white-space: normal; line-height: 1.1; }
+  .controls button:only-of-type { grid-column: 1 / -1; }
 }
 /* The smallest phones, with the bars of the browser showing. */
 @media (max-width: 539px) and (max-height: 480px) {
-  .controls.many { gap: 4px 10px; }
-  .controls.many .status { padding: 3px 10px 5px; font-size: 15px; }
-  .controls.many button { min-height: 40px; padding-block: 4px 6px; }
+  .controls { gap: 4px 10px; }
+  .controls .status { padding: 3px 10px 5px; font-size: 15px; }
+  .controls button { min-height: 40px; padding-block: 4px 6px; }
 }
 /* There for screen readers and the keyboard only. */
 .keys, .unseen { position: absolute; bottom: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -290,7 +290,7 @@ dialog h3 + p { color: var(--soft); }
 }
 /* A phone on its side, the same as `low` in layout.ts: the buttons go beside your hand, not above it. */
 @media (max-height: 500px) and (min-width: 540px) {
-  .controls, .controls.many {
+  .controls {
     --side: min(205px, 27vw);
     display: grid;
     grid-template-columns: var(--side) 1fr var(--side);
