@@ -1,0 +1,198 @@
+/**
+ * Opens every screen of a six-player game at many sizes, turning it back and forth, and checks that
+ * nothing is cut off, covered, or on top of something else. Run with `npm run test:sizes`.
+ */
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { build, preview } from 'vite'
+import { chromium } from 'playwright'
+import { startBroker } from './broker.mjs'
+
+const PORT = 9100 + Math.floor(Math.random() * 150)
+const started = Date.now()
+const log = (message) => console.log(`${((Date.now() - started) / 1000).toFixed(1).padStart(5)}s  ${message}`)
+
+process.env.VITE_BROKERS = `ws://127.0.0.1:${PORT + 2000}`
+const outDir = `node_modules/.e2e/${PORT}`
+await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } })
+const site = await preview({ logLevel: 'error', build: { outDir }, preview: { port: PORT, strictPort: true } })
+const broker = await startBroker(PORT + 2000)
+const system = '/opt/pw-browsers/chromium'
+const browser = await chromium.launch({
+  ...(existsSync(system) && { executablePath: system }),
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+})
+const url = `http://localhost:${PORT}/`
+
+const SIZES = [
+  [390, 844], [844, 390], [360, 640], [640, 360], [320, 568], [568, 320], [280, 653], [653, 280],
+  [320, 460], [360, 539], [400, 540], [450, 500], [539, 500], [540, 501], [600, 667], [768, 1024], [1024, 768], [1280, 720],
+]
+const problems = []
+const errors = []
+
+/** Everything wrong with what is on screen now. Runs in the page. */
+function inspect() {
+  const out = []
+  const [W, H] = [innerWidth, innerHeight]
+  const name = (el) => `${el.className || el.id || el.tagName} "${el.innerText.replace(/\n/g, ' ').slice(0, 40)}"`
+  const modal = document.querySelector('dialog[open]')
+  const shown = (selector) => [...document.querySelectorAll(selector)].filter((el) => !el.closest('.keys') && el.getBoundingClientRect().width > 2)
+  const scroller = (el) => {
+    for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p
+  }
+  for (const el of shown(modal ? 'dialog button, dialog input, dialog select, dialog h2' : '#ui button, #ui input, #ui select, #labels button, .status, .seat, .deck, .home h1, .panel h2')) {
+    const pane = scroller(el)
+    if (pane) {
+      const p = pane.getBoundingClientRect()
+      const b = el.getBoundingClientRect()
+      if (b.left < p.left - 1 || b.right > p.right + 1) out.push(`${name(el)} is wider than its panel`)
+      el.scrollIntoView({ block: 'center' })
+    }
+    const b = el.getBoundingClientRect()
+    if (b.left < -1 || b.top < -1 || b.right > W + 1 || b.bottom > H + 1) out.push(`${name(el)} is cut off`)
+    else if (el.matches('button, input, select') && !el.disabled) {
+      const top = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)
+      if (!el.contains(top)) out.push(`${name(el)} is covered by ${name(top)}`)
+    }
+    if (el.matches('.controls button') && el.scrollWidth > el.clientWidth + 1) out.push(`${name(el)} is cut short`)
+    if (el.matches('.seat') && [...el.children].some((c) => c.getBoundingClientRect().right > b.right + 1)) out.push(`${name(el)} spills over`)
+  }
+  for (const el of shown('#labels > *')) if (!el.style.transform) out.push(`${name(el)} has no place on the table`)
+  if (!modal) {
+    // The panel of the lobby and of the result may cover names. Buttons to press come first there.
+    const boxes = shown('.controls button, .status, .top button, .seat, .deck').map((el) => [el, el.getBoundingClientRect()])
+    boxes.forEach(([a, p], i) => {
+      for (const [b, q] of boxes.slice(i + 1)) {
+        if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${name(a)} overlaps ${name(b)}`)
+      }
+    })
+  }
+  return out
+}
+
+async function person() {
+  // Only the layout matters here, and fewer pixels are quicker to draw.
+  const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce', deviceScaleFactor: 0.5 })
+  const page = await context.newPage()
+  page.setDefaultTimeout(20_000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  return page
+}
+
+async function everySize(page, screen, sizes = SIZES) {
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))))
+    for (const p of await page.evaluate(inspect)) problems.push(`${screen}, ${width} by ${height}: ${p}`)
+  }
+  log(screen)
+}
+
+/** A room with a host and five computers. */
+async function host(page) {
+  await page.goto(url)
+  await page.fill('#name', 'WWWWWWWWWWWWWWWW')
+  await page.click('text=Host a game')
+  const code = await page.textContent('.roomcode')
+  for (let i = 0; i < 5; i++) await page.click('#bot')
+  return code
+}
+async function deal(page) {
+  await page.click('#start')
+  await page.waitForSelector('.controls')
+}
+
+const NAMES = ['Alexandria', 'Bob', 'Christopher M', 'Dee', 'Evangeline']
+/** Puts the saved room in a certain position while the page is away, and opens it again. */
+async function arrange(page, code, change) {
+  const key = `durak:host:${code}`
+  const saved = JSON.parse(await page.evaluate((k) => localStorage.getItem(k), key))
+  const { members, game } = saved.value
+  const [me, left, , , , right] = members.map((m) => m.id)
+  members.slice(1).forEach((m, i) => { m.name = NAMES[i] })
+  saved.value.speed = 'slow'
+  for (const k of ['taking', 'over', 'last', 'swap']) delete game[k]
+  const mine = ['Hearts9', 'Spades12', 'Hearts14', 'Clubs2', 'Clubs9', 'Clubs11']
+  const all = ['Spades', 'Hearts', 'Diamonds', 'Clubs'].flatMap((s) => Array.from({ length: 13 }, (_, i) => `${s}${i + 2}`))
+  const played = ['Diamonds9', 'Diamonds10', 'Spades9', 'Spades10', 'Hearts10', 'Hearts12']
+  const rest = all.filter((c) => ![...mine, ...played, 'Clubs14'].includes(c))
+  for (const p of game.players) Object.assign(p, { done: p.id !== me, hand: p.id === me ? mine : rest.splice(0, 6) })
+  Object.assign(game, { trumpCard: 'Clubs14', deck: ['Clubs14', ...rest], discard: [], finished: [], bout: 5, attacker: right, defender: me })
+  game.table = [{ attack: 'Diamonds9', by: right }]
+  change({ room: saved.value, game, members, me, left, right })
+  // A page of the same site that isn't the game, so nothing saves over this.
+  await page.goto(`${url}preview.jpg`)
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, JSON.stringify(saved)])
+  await page.goto(`${url}#${code}`)
+  await page.waitForSelector('.status, .result')
+}
+
+try {
+  // Independent of each other, so they run side by side.
+  const parts = [
+    async (page) => {
+      await page.goto(url)
+      await everySize(page, 'front page', SIZES.filter((_, i) => i % 2))
+      await page.goto('about:blank')
+      await page.goto(`${url}#ABC234`)
+      await page.waitForSelector('text=You have a seat waiting')
+      await everySize(page, 'invitation')
+      const code = await host(page)
+      await everySize(page, 'lobby')
+    },
+    async (page) => {
+      const code = await host(page)
+      await deal(page)
+      await arrange(page, code, () => {})
+      await everySize(page, 'defending')
+      await page.evaluate(() => document.querySelector('#card-Hearts9').click())
+      await page.waitForSelector('[id^=bounce]')
+      // The computers take their time, but the position must not change while it is being looked at.
+      await everySize(page, 'choosing where to bounce')
+      await page.click('#menu')
+      await everySize(page, 'menu', SIZES.slice(0, 8))
+    },
+    async (page) => {
+      const code = await host(page)
+      await deal(page)
+      await arrange(page, code, ({ game, members, right }) => {
+        for (const i of [1, 5]) members[i].name = 'WWWWWWWWWWWWWWWW'
+        game.table = [['Diamonds9', 'Diamonds10'], ['Spades9', 'Spades10'], ['Hearts10']].map(([attack, defence]) => ({ attack, by: right, ...(defence && { defence }) }))
+      })
+      await everySize(page, 'long names and a full table')
+
+      await arrange(page, code, ({ game, me, left }) => {
+        Object.assign(game, { attacker: me, defender: left })
+        game.table = [{ attack: 'Diamonds9', by: me, defence: 'Diamonds10' }]
+        // Nothing goes on until the host passes.
+        game.players[0].done = false
+      })
+      await everySize(page, 'attacking')
+
+      await arrange(page, code, ({ room, game, members, me }) => {
+        const [gone] = members.splice(2, 1)
+        // Joined after the deal, in the place of someone who left.
+        members.push({ ...gone, id: 'newcomer', name: 'Late' })
+        game.table = []
+        game.over = { durak: me }
+        room.durak = members[0].name
+        members.forEach((m, i) => { m.losses = i + 3 })
+      })
+      await everySize(page, 'result')
+    },
+  ]
+  await Promise.all(parts.map(async (part) => part(await person())))
+
+  assert.deepEqual(errors, [])
+  assert.equal(problems.length, 0, `\n${problems.join('\n')}`)
+  log('passed')
+} catch (err) {
+  console.error(err.message, errors)
+  process.exitCode = 1
+} finally {
+  await browser.close()
+  await broker.stop()
+  await site.close()
+  process.exit()
+}

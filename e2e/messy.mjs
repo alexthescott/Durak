@@ -130,6 +130,7 @@ try {
   await sam.click('#menu')
   // Kim could take over, so leaving asks who should host instead of just going.
   await sam.waitForSelector('dialog #handover')
+  assert.doesNotMatch(await sam.innerText('dialog .people'), /Alex/, 'the menu lists someone who left')
   await sam.keyboard.press('Escape')
   log('a guest who becomes the host is not left with the menu of a guest')
 

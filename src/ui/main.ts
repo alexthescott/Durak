@@ -635,17 +635,57 @@ function result(game: GameView): HTMLElement {
   )
 }
 
-/** Name tags float over the 3D seats, so they are placed from the scene's own layout. */
-let following: { el: HTMLElement; anchor: () => { x: number; y: number } | null }[] = []
+/** Something that floats over the 3D table, placed from the scene's own layout. */
+interface Label {
+  el: HTMLElement
+  anchor: () => { x: number; y: number } | null
+  /** Half its width, to keep all of it on screen. */
+  half: number
+  /** How far it is moved down to clear the others. */
+  drop: number
+}
+let following: Label[] = []
 
 function followView(): void {
-  const half = Math.min(78, innerWidth * 0.14)
-  for (const { el, anchor } of following) {
+  for (const { el, anchor, half, drop } of following) {
     const at = anchor()
     if (!at) continue
     const x = Math.min(innerWidth - half, Math.max(half, at.x))
-    el.style.transform = `translate(${x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, 0)`
+    el.style.transform = `translate(${x.toFixed(1)}px, ${(at.y + drop).toFixed(1)}px) translate(-50%, 0)`
   }
+}
+
+/** Names are not cut shorter than this. It has to fit "defending". */
+const NARROWEST_TAG = 80
+
+/** Keeps labels off each other where the table is small: first by cutting names short, then by moving labels down. */
+function spaceLabels(): void {
+  const measure = () => {
+    for (const label of following) label.half = label.el.offsetWidth / 2 + 4
+    followView()
+    return following.map(({ el }) => el.getBoundingClientRect())
+  }
+  const level = (a: DOMRect, b: DOMRect) => a.top < b.bottom && b.top < a.bottom
+  const boxes = measure()
+  following.forEach(({ el }, i) => {
+    const box = boxes[i]!
+    if (!el.classList.contains('seat')) return
+    // Each is centred on its seat, so two tags no wider than the distance between them can't touch.
+    const gaps = boxes.filter((b) => b !== box && level(b, box)).map((b) => Math.abs(b.left + b.right - box.left - box.right) / 2)
+    if (gaps.length > 0) el.style.setProperty('--room', `${Math.max(NARROWEST_TAG, Math.min(...gaps) - 2).toFixed(0)}px`)
+  })
+  const placed: DOMRect[] = []
+  const cut = measure()
+  for (const i of [...cut.keys()].sort((a, b) => cut[a]!.top - cut[b]!.top)) {
+    const box = cut[i]!
+    const { top } = box
+    for (const other of placed.sort((a, b) => a.top - b.top)) {
+      if (level(box, other) && box.left < other.right && other.left < box.right) box.y = other.bottom + 2
+    }
+    following[i]!.drop = box.top - top
+    placed.push(box)
+  }
+  followView()
 }
 
 function placeLabels(): void {
@@ -655,7 +695,7 @@ function placeLabels(): void {
   const { game } = view
   const host = room instanceof HostRoom ? room : null
   const place = (el: HTMLElement, anchor: () => { x: number; y: number } | null) => {
-    following.push({ el, anchor })
+    following.push({ el, anchor, half: 0, drop: 0 })
     return el
   }
   // Someone who joined since the deal has no seat to put a name at yet.
@@ -692,7 +732,7 @@ function placeLabels(): void {
       () => table.deckOnScreen(),
     )
   render(labels, ...tags, deck)
-  followView()
+  spaceLabels()
 }
 
 // --- Dialogs ------------------------------------------------------------------------------------

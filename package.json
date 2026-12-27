@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test:e2e": "node e2e/run.mjs",
     "test:messy": "node e2e/messy.mjs",
+    "test:sizes": "node e2e/sizes.mjs",
     "bench": "node bench/run.mjs",
     "bench:check": "node bench/check.mjs"
   },

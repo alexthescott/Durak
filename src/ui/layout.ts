@@ -50,6 +50,8 @@ export class Layout {
   portrait = false
   /** A phone on its side: too low for a row of buttons between the table and your hand. */
   low = false
+  /** The buttons don't fit beside the line of text, so they get a row of their own below it. */
+  narrow = false
   /** Everyone at the table, clockwise. You come first. */
   private seats: string[] = []
 
@@ -59,9 +61,11 @@ export class Layout {
   resize(width: number, height: number): void {
     this.width = Math.max(1, width)
     this.height = Math.max(1, height)
-    this.portrait = this.width / this.height < 0.9
+    // Nearly square windows are too short for six people around an upright table.
+    this.portrait = this.width / this.height < 0.8
     // The style sheet makes the same distinction, to move the buttons beside your hand.
     this.low = this.height <= 500 && this.width >= 540
+    this.narrow = !this.low && this.width < 760
   }
 
   setSeats(ids: string[], me: string): void {
@@ -82,7 +86,8 @@ export class Layout {
   /** Where the label of the deck goes on the table. */
   deckLabelSpot(): Vector3 {
     const { x, z } = this.deckPosition()
-    return new Vector3(x + 0.2, 0, z + 0.95 * this.pileScale())
+    // Upright, a name is right beside the deck, so the label keeps a little more distance.
+    return this.portrait ? new Vector3(x + 0.35, 0, z + 1) : new Vector3(x + 0.2, 0, z + 0.95)
   }
 
   seatPosition(i: number): { x: number; z: number; angle: number } {
@@ -174,7 +179,9 @@ export class Layout {
   tableRoom(): { top: number; bottom: number } {
     // On its side, the buttons at the top are in the corners, clear of the table.
     if (this.low) return { top: 30, bottom: this.height - this.handHeight() - 22 }
-    return { top: 58, bottom: this.height - this.handHeight() - 92 }
+    // Phones need two lines for the text above the buttons.
+    const controls = !this.narrow ? 92 : this.width <= 380 ? 152 : 136
+    return { top: 58, bottom: this.height - this.handHeight() - controls }
   }
 
   /** Height of a card in your hand, in CSS pixels. */
