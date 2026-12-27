@@ -1,0 +1,17 @@
+{
+  "name": "Durak",
+  "short_name": "Durak",
+  "description": "A card game for two to six people. Nobody wins. One of you ends up the fool.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#06180d",
+  "theme_color": "#06130b",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

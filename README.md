@@ -34,6 +34,14 @@ If a guest drops out, the host can let the computer play for them until they ret
 
 Someone the host removes can't come back with the invite link unless the host lets them back in. That goes by browser, so it stops a friend rather than someone determined: anyone who still has the room code can join from another one.
 
+### On your home screen
+
+The game can live on your phone's home screen, with an icon of its own and without the bars of the browser. On an iPhone, open the site in Safari and choose **Share**, then **Add to Home Screen**. On Android, choose **Add to Home screen** or **Install app** in Chrome's menu.
+
+Invite links on an iPhone still open in Safari. To join from the app instead, copy the link and paste it where it says **Room code**. The two don't share anything, so a seat you took in one isn't there in the other.
+
+If the phone closes the app during a game, opening it again takes you back to your seat. It still needs an internet connection.
+
 ## The rules
 
 Durak is a popular Russian card game. The objective is to not be the final player with cards remaining. Although there are many variations, the rules below describe *modified siege durak*, my preferred durak flavor, and arguably the best way to play. In the game the *Uber Suit* goes by its usual name, trump.
@@ -87,8 +95,8 @@ The table is drawn with Three.js: physically based materials, one soft-shadowed 
 | `src/engine` | Rules, per-player views and the computer player. No network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
 | `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards. |
-| `bench` | Times the renderer, checks its shortcuts don't change the picture, and takes the pictures of the tables. |
-| `test`, `e2e` | Unit tests, a full game between three real browsers, a careless player, and every screen at many sizes. |
+| `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the tables, and draws the icons. |
+| `test`, `e2e` | Unit tests, a full game between three real browsers, a careless player, every screen at many sizes, and playing from the home screen. |
 
 ## Development
 
@@ -99,10 +107,12 @@ npm test            # rules and networking
 npm run test:e2e    # needs Chromium: npx playwright install chromium
 npm run test:messy  # pastes, clicks and rotates like a careless player; needs Chromium too
 npm run test:sizes  # opens every screen at many window sizes, and checks that nothing is cut off or covered
+npm run test:app    # plays from a phone's home screen, and comes back after the phone has closed the app
 npm run bench       # times the renderer on a fixed position
 npm run bench:floor # the least that drawing could cost with the same picture
 npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card
 npm run previews    # takes the pictures of the tables that the host chooses from again
+npm run icons       # draws the icons for home screens again, from bench/icon.svg
 npm run build       # static site in dist/
 ```
 

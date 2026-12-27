@@ -47,6 +47,9 @@ export class Layout {
   /** Size of the picture, in CSS pixels. */
   width = 1
   height = 1
+  /** What phones keep for themselves at the top and bottom of a picture that fills the screen. */
+  top = 0
+  bottom = 0
   portrait = false
   /** A phone on its side: too low for a row of buttons between the table and your hand. */
   low = false
@@ -58,9 +61,11 @@ export class Layout {
   /** `fov` is the camera's, in degrees. */
   constructor(private fov: number) {}
 
-  resize(width: number, height: number): void {
+  resize(width: number, height: number, top = 0, bottom = 0): void {
     this.width = Math.max(1, width)
     this.height = Math.max(1, height)
+    this.top = top
+    this.bottom = bottom
     // Nearly square windows are too short for six people around an upright table.
     this.portrait = this.width / this.height < 0.8
     // The style sheet makes the same distinction, to move the buttons beside your hand.
@@ -178,10 +183,11 @@ export class Layout {
   /** The part of the picture the table has to fit in, in CSS pixels from the top. */
   tableRoom(): { top: number; bottom: number } {
     // On its side, the buttons at the top are in the corners, clear of the table.
-    if (this.low) return { top: 30, bottom: this.height - this.handHeight() - 22 }
+    const floor = this.height - this.bottom - this.handHeight()
+    if (this.low) return { top: this.top + 30, bottom: floor - 22 }
     // Phones need two lines for the text above the buttons.
     const controls = !this.narrow ? 92 : this.width <= 380 ? 152 : 136
-    return { top: 58, bottom: this.height - this.handHeight() - controls }
+    return { top: this.top + 58, bottom: floor - controls }
   }
 
   /** Height of a card in your hand, in CSS pixels. */
@@ -205,12 +211,13 @@ export class Layout {
     const turn = Math.min(0.035, 0.32 / Math.max(1, cards.length))
     const perPx = (2 * HAND_DISTANCE * Math.tan((this.fov * Math.PI) / 360)) / this.height
 
+    const floor = this.height - this.bottom - 14
     const slots: HandSlot[] = []
     const spots = cards.map((card, i) => {
       const x = left + (i + (gap && i >= firstTrump ? gap : 0)) * step
       const mid = i - (cards.length - 1) / 2
-      const y = this.height - 14 - h / 2 + Math.abs(mid * turn) * w * 0.45 - lift(card) * h
-      slots.push({ card, left: x - w / 2, right: x + w / 2, top: this.height - 14 - h * 1.05 })
+      const y = floor - h / 2 + Math.abs(mid * turn) * w * 0.45 - lift(card) * h
+      slots.push({ card, left: x - w / 2, right: x + w / 2, top: floor - h * 1.05 })
       const pos = new Vector3((x - this.width / 2) * perPx, (this.height / 2 - y) * perPx, -HAND_DISTANCE + i * 0.022)
       return {
         pos,

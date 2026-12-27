@@ -16,6 +16,13 @@
     <meta property="og:image:alt" content="Cards in play on a dark marble table by candlelight" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-130 -130 260 260'%3E%3Cpath fill='%23c0323a' d='M-52 72C-62 24-40-2-70-14-88-21-98-6-96 12-122-22-104-58-66-54-26-50-12-10-6 72ZM52 72C62 24 40-2 70-14 88-21 98-6 96 12 122-22 104-58 66-54 26-50 12-10 6 72Z'/%3E%3Cpath fill='%234c4be0' d='M-34 72C-40 10-22-42 0-78 22-42 40 10 34 72Z'/%3E%3Cg fill='%23e0b354'%3E%3Ccircle cx='-96' cy='22' r='15'/%3E%3Ccircle cx='96' cy='22' r='15'/%3E%3Ccircle cy='-84' r='15'/%3E%3Crect x='-62' y='70' width='124' height='26' rx='8'/%3E%3C/g%3E%3C/svg%3E" />
+    <!-- Lets phones keep the game on the home screen, where it opens without the bars of the browser. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Durak" />
+    <!-- The table carries on behind the clock. The style sheet keeps everything else clear of it. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Durak</title>
     <script type="module" src="/src/ui/main.ts"></script>
   </head>

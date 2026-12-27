@@ -13,7 +13,7 @@ import type { GuestRoom } from '../net/guest'
 import type { MemberView, Room } from '../net/protocol'
 import { DECKS, DECK_IDS, THEMES, THEME_IDS, asDeck, asTheme } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
-import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, resumeHost, wasSeated } from '../net/session'
+import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, lastRoom, resumeHost, wasSeated } from '../net/session'
 import { CARD_FONT, SUIT_PATHS } from './art'
 import { chooser, closeOrphan } from './chooser'
 import { deckPicture } from './decks'
@@ -887,8 +887,9 @@ async function start(): Promise<void> {
   })
 
   forgetOldRooms()
-  const code = codeInUrl()
-  if (code && wasSeated(code)) {
+  const invited = codeInUrl()
+  const code = invited || (await lastRoom())
+  if (code && (!invited || wasSeated(code))) {
     await enter(async () => (await resumeHost(code)) ?? (await joinRoom(code, savedName(), promoted)), code)
   } else if (code) {
     const resumed = await resumeHost(code)
