@@ -719,7 +719,9 @@ function placeLabels(): void {
         h('span', { class: 'name' }, h('span', {}, m.name), p && !out ? h('b', { 'aria-label': cardCount(p.cards) }, String(p.cards)) : null),
         role && h('span', { class: 'role' }, role),
         host && (!m.online || m.stalled) && !m.bot && game && !game.over &&
-          h('button', { id: `cover-${id}`, onclick: () => host.coverFor(id) }, 'Let the computer play'),
+          h('button', { id: `cover-${id}`, 'aria-label': `Let the computer play for ${m.name}`, onclick: () => host.coverFor(id) },
+            // One line is all a small table has room for. The style sheet picks.
+            h('span', { class: 'long' }, 'Let the computer play'), h('span', { class: 'short' }, 'Autoplay')),
       ),
       () => table.seatOnScreen(id),
     )

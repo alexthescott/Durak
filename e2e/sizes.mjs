@@ -140,6 +140,11 @@ try {
       await everySize(page, 'invitation')
       const code = await host(page)
       await everySize(page, 'lobby')
+      await deal(page)
+      // Someone who lost their connection has a button in their tag.
+      await arrange(page, code, ({ members }) => Object.assign(members[3], { bot: false, pub: members[3].id }))
+      await page.waitForSelector('[id^=cover]')
+      await everySize(page, 'someone offline', SIZES.filter((_, i) => i % 2 === 0))
     },
     async (page) => {
       const code = await host(page)
@@ -180,6 +185,13 @@ try {
         members.forEach((m, i) => { m.losses = i + 3 })
       })
       await everySize(page, 'result')
+
+      await arrange(page, code, ({ game, members, me }) => {
+        game.table = []
+        game.over = { durak: me }
+        for (const m of members.slice(1)) m.gone = true
+      })
+      if (!(await page.isDisabled('#again'))) problems.push('result: can deal again with nobody left to play')
     },
   ]
   await Promise.all(parts.map(async (part) => part(await person())))
