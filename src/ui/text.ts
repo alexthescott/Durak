@@ -25,7 +25,7 @@ export function statusLine(
 
   if (view.taking) {
     if (options.role === 'defend') return 'You are taking the cards, unless someone adds another.'
-    if (options.attacks.size > 0) return `${defender} is taking the cards. Quick, you can add a ${rankList(view)}.`
+    if (options.attacks.size > 0) return `${defender} is taking the cards. You can still add a ${rankList(view)}.`
     return `${defender} is taking the cards.`
   }
   if (options.role === 'defend') {
@@ -34,7 +34,7 @@ export function statusLine(
       return options.defences.has(selected) ? 'Bounce, or pick an attack to beat.' : 'Bounce the attack with it?'
     }
     if (selected) return 'Now pick the attack to beat with it.'
-    if (open === 0) return 'All beaten. Someone may still add a card.'
+    if (open === 0) return 'All beaten, but someone can still add a card.'
     if (options.bounces.size > 0) {
       const them = open === 1 ? 'it' : 'them all'
       if (options.defences.size === 0) return `Bounce with a ${rankList(view)}, or take ${them}.`
@@ -51,7 +51,7 @@ export function statusLine(
     if (options.attacks.size > 0) return `You can add a ${rankList(view)} against ${defender}.`
     return `Nothing to add against ${defender}.`
   }
-  if (view.finished.includes(me)) return 'You are out, and not the fool. Sit back and watch.'
+  if (view.finished.includes(me)) return "You are out, so you can't be the fool."
   const seated = view.players.some((p) => p.id === me)
   return seated ? 'You have played every card. You draw more when the round ends.' : 'You will be dealt in next game.'
 }

@@ -1,7 +1,7 @@
 {
   "name": "Durak",
   "short_name": "Durak",
-  "description": "A card game for two to six people. Nobody wins. One of you ends up the fool.",
+  "description": "A card game for two to six people. The last one holding cards is the fool.",
   "lang": "en",
   "start_url": "./",
   "scope": "./",

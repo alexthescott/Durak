@@ -61,6 +61,7 @@ function inspect() {
       if (!el.contains(top)) out.push(`${name(el)} is covered by ${name(top)}`)
     }
     if (el.matches('.controls button') && el.scrollWidth > el.clientWidth + 1) out.push(`${name(el)} is cut short`)
+    if (el.matches('h1') && el.scrollWidth > el.clientWidth + 1) out.push(`${name(el)} is cut short`)
     if (el.matches('.status') && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) out.push(`${name(el)} spills over`)
     // On a phone on its side the text goes beside the hand, which has all but --side of the width in layout.ts.
     const side = Math.max(0, W / 2 - 450) + Math.min(205, W * 0.27)
@@ -211,7 +212,7 @@ try {
       await everySize(page, 'front page', SIZES.filter((_, i) => i < 2 || i % 2))
       await page.goto('about:blank')
       await page.goto(`${url}#ABC234`)
-      await page.waitForSelector('text=You have a seat waiting')
+      await page.waitForSelector('text=You are invited to room')
       await everySize(page, 'invitation')
       const code = await host(page)
       await everySize(page, 'lobby')

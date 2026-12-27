@@ -78,7 +78,7 @@ export class TableCamera {
     }
   }
 
-  /** Lets the player lean and peer around from the framed view, but never lose the table. */
+  /** Lets the player look around from the framed view, but keeps the table in sight. */
   private anchor(): void {
     const { camera, controls, orbit } = this
     controls.target.set(0, 0, this.viewCentre)

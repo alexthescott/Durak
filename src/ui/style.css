@@ -18,6 +18,9 @@
   --foot: env(safe-area-inset-bottom, 0px);
   /* How far the hand and the buttons move up for that bar. The hand has 14 pixels below it anyway. */
   --raise: max(0px, var(--foot) - 14px);
+  /* Corners: `--corner` for controls and labels, `--sheet` for whatever is laid over the table. */
+  --corner: 4px;
+  --sheet: 8px;
   --font: 'Podkova Variable', Georgia, serif;
   color-scheme: dark;
 }
@@ -31,7 +34,7 @@ body {
   overflow: hidden;
   overscroll-behavior: none;
 }
-/* The padding moves nothing, since everything inside has a place of its own. It tells table.ts these two sizes. */
+/* Everything inside is positioned, so the padding does not move it. table.ts reads these two sizes from it. */
 #app { position: fixed; inset: 0; padding: var(--top) 0 var(--raise); }
 #stage { position: absolute; inset: 0; padding: inherit; }
 #table { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
@@ -40,14 +43,15 @@ body {
 #labels, #ui { position: absolute; inset: 0; pointer-events: none; }
 #ui button, #ui input, #ui form, #ui a, #labels button, .panel, .home { pointer-events: auto; }
 
-h1 { font-size: clamp(72px, 13vw, 168px); font-weight: 700; line-height: 0.8; letter-spacing: -0.035em; }
+/* At its largest it is as wide as the form below it. */
+h1 { font-size: clamp(72px, 13vw, 144px); font-weight: 700; line-height: 0.8; letter-spacing: -0.035em; }
 h2 { font-size: clamp(26px, 9vw, 32px); font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; }
 h3 { font-size: 19px; font-weight: 700; }
 
 button, input {
   font: inherit;
   color: inherit;
-  border-radius: 10px;
+  border-radius: var(--corner);
   border: 1.5px solid var(--line);
   background: var(--control);
   min-height: 46px;
@@ -71,7 +75,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 
 /* A drop-down list with pictures. */
 .chooser { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 6px 12px 6px 7px; }
-.chooser > :first-child { width: auto; height: 46px; flex: none; border-radius: 6px; }
+.chooser > :first-child { width: auto; height: 46px; flex: none; border-radius: var(--corner); }
 .chooser span { flex: 1; min-width: 0; color: inherit; font-size: 18px; line-height: 1.15; text-align: left; white-space: normal; padding-bottom: 2px; }
 .chooser::after { content: ''; flex: none; width: 8px; height: 8px; margin: -5px 3px 0 0; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 #chooser { margin: 0; padding: 0; width: min(520px, calc(100% - 16px)); border: 1.5px solid var(--line); box-shadow: 0 14px 44px #000a; }
@@ -80,7 +84,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 #chooser button { display: grid; justify-items: center; align-content: start; gap: 5px; padding: 7px 6px 9px; font-size: 16px; line-height: 1.15; white-space: normal; background: none; border-color: transparent; }
 #chooser button:hover { background: var(--control); }
 #chooser button[aria-selected='true'] { border-color: var(--accent); background: var(--control); }
-#chooser button > :first-child { width: 100%; height: auto; border-radius: 6px; }
+#chooser button > :first-child { width: 100%; height: auto; border-radius: var(--corner); }
 
 /* Front page */
 .home {
@@ -104,7 +108,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 .field span { color: var(--soft); font-size: 16px; }
 .code { text-transform: uppercase; letter-spacing: 0.08em; }
 .code::placeholder { text-transform: none; letter-spacing: 0; }
-.notice { margin-bottom: 18px; padding: 10px 14px; border-radius: 10px; background: #4a1a22; }
+.notice { margin-bottom: 18px; padding: 10px 14px; border-radius: var(--corner); background: #4a1a22; }
 
 /* Panels sit where your hand will be */
 .panel {
@@ -115,7 +119,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
   transform: translateX(-50%);
   width: min(560px, calc(100% - 24px));
   padding: 20px 22px;
-  border-radius: 18px;
+  border-radius: var(--sheet);
   background: var(--panel);
   display: grid;
   gap: 14px;
@@ -151,7 +155,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 .top #menu { margin-left: auto; }
 .chip { min-height: 40px; padding: 4px 14px 6px; font-size: 16px; font-weight: 500; background: var(--veil); border-color: transparent; }
 .chip strong { letter-spacing: 0.05em; }
-.banner { position: absolute; top: calc(58px + var(--top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 8px 16px 10px; border-radius: 10px; background: #5a1d27; z-index: 2; text-align: center; }
+.banner { position: absolute; top: calc(58px + var(--top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 8px 16px 10px; border-radius: var(--corner); background: #5a1d27; z-index: 2; text-align: center; }
 .controls {
   position: absolute;
   left: 0;
@@ -170,9 +174,9 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 @media (max-aspect-ratio: 7999/10000) {
   .controls { bottom: calc(clamp(112px, 23.5dvh, 150px) + 30px + var(--raise)); }
 }
-.status { min-width: 0; overflow-wrap: anywhere; font-size: 20px; line-height: 1.2; color: var(--soft); text-wrap: balance; padding: 9px 16px 11px; border-radius: 10px; background: var(--veil); }
+.status { min-width: 0; overflow-wrap: anywhere; font-size: 20px; line-height: 1.2; color: var(--soft); text-wrap: balance; padding: 9px 16px 11px; border-radius: var(--corner); background: var(--veil); }
 .status.mine { color: #fff; font-weight: 700; }
-#clock { display: inline-block; min-width: 1.6em; margin-right: 10px; padding: 0 0.4em 2px; border-radius: 7px; background: var(--accent); color: var(--ink); font-weight: 700; text-align: center; }
+#clock { display: inline-block; min-width: 0.6em; margin-right: 0.5em; color: var(--accent); font-weight: 700; text-align: center; }
 /* The same as `narrow` in layout.ts, which keeps the table clear of both rows. */
 @media (max-width: 759px) and (min-height: 501px), (max-width: 539px) {
   .controls { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); justify-content: center; justify-items: center; }
@@ -190,24 +194,27 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 .keys, .unseen { position: absolute; bottom: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 #labels > * { position: absolute; left: 0; top: 0; }
-.seat { display: grid; grid-template-columns: minmax(0, auto); justify-items: center; line-height: 1.15; max-width: min(168px, var(--room, 168px)); padding: 2px 10px 5px; border-radius: 9px; background: var(--veil); }
+.seat { display: grid; grid-template-columns: minmax(0, auto); justify-items: center; line-height: 1.15; max-width: min(168px, var(--room, 168px)); padding: 2px 10px 5px; border-radius: var(--corner); background: var(--veil); }
 .seat .name { display: flex; font-size: 18px; font-weight: 700; white-space: nowrap; max-width: 100%; }
 .seat .short { display: none; }
 /* A long name is cut short, never the number of cards after it. */
 .seat .name span { overflow: hidden; text-overflow: ellipsis; }
 .seat .name b { margin-left: 7px; color: var(--soft); font-weight: 500; }
 .seat .role { font-size: 16px; color: var(--soft); }
-.seat.defending .role, .seat.taking .role, .seat.attacking .role { padding: 0 9px 2px; margin-top: 2px; border-radius: 7px; background: var(--accent); color: var(--ink); font-weight: 600; }
+/* The attack is about these players, so their whole tag is lit. */
+.seat.defending, .seat.taking, .seat.attacking { background: var(--accent); color: var(--ink); }
+.seat:is(.defending, .taking, .attacking) :is(.role, .name b) { color: inherit; }
+.seat:is(.defending, .taking, .attacking) .role { font-weight: 600; }
 .seat.offline .role { color: var(--red); }
-.seat button { margin-top: 4px; min-height: 40px; max-width: 100%; font-size: 16px; line-height: 1.15; padding: 4px 6px 6px; white-space: normal; }
+.seat button { margin-top: 4px; color: var(--paper); min-height: 40px; max-width: 100%; font-size: 16px; line-height: 1.15; padding: 4px 6px 6px; white-space: normal; }
 .deck i { font-style: normal; }
-.deck { display: flex; align-items: center; gap: 7px; font-size: 16px; color: var(--soft); white-space: nowrap; padding: 3px 11px 5px; border-radius: 9px; background: var(--veil); }
+.deck { display: flex; align-items: center; gap: 7px; font-size: 16px; color: var(--soft); white-space: nowrap; padding: 3px 11px 5px; border-radius: var(--corner); background: var(--veil); }
 .suit { width: 20px; height: 20px; fill: var(--paper); }
 .suit.hearts, .suit.diamonds { fill: var(--red); }
 
 #toast {
   position: absolute; left: 50%; top: calc(62px + var(--top)); transform: translate(-50%, -8px);
-  padding: 8px 18px 10px; border-radius: 10px; background: var(--paper); color: var(--ink); font-weight: 600;
+  padding: 8px 18px 10px; border-radius: var(--corner); background: var(--paper); color: var(--ink); font-weight: 600;
   opacity: 0; transition: opacity 0.15s, transform 0.15s; pointer-events: none; width: max-content; max-width: calc(100% - 24px); text-align: center; z-index: 3;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -232,7 +239,10 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 .lesson .card { white-space: nowrap; font-weight: 700; }
 .lesson .card .suit { width: 0.85em; height: 0.85em; margin-left: 1px; vertical-align: -0.08em; }
 .rules ul { list-style: none; padding: 0; }
-.rules button { min-height: 44px; padding-inline: 0; text-align: left; white-space: normal; }
+/* The whole list is links, so underlining each one would only add lines. */
+.rules button { width: 100%; min-height: 44px; padding-inline: 0; text-align: left; line-height: 1.2; white-space: normal; text-decoration: none; }
+.rules button:hover { text-decoration: underline; }
+@media (min-width: 600px) { .rules ul { columns: 2; column-gap: 24px; } .rules li { break-inside: avoid; } .rules button { min-height: 38px; } }
 .rules [aria-current] { color: var(--accent); font-weight: 700; }
 @media (min-width: 1100px) and (min-height: 640px) { .lesson-text { font-size: 20px; gap: 16px; } }
 @media (orientation: portrait) {
@@ -250,7 +260,7 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 }
 @media (max-height: 500px) and (orientation: landscape) { .lesson { padding: calc(4px + var(--top)) 14px max(10px, var(--foot)) calc(14px + var(--left)); gap: 4px; } }
 
-dialog { margin: auto; width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - max(32px, 2 * var(--top), 2 * var(--foot))); overflow: auto; border: 0; border-radius: 18px; padding: 26px; background: var(--panel); color: var(--paper); }
+dialog { margin: auto; width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - max(32px, 2 * var(--top), 2 * var(--foot))); overflow: auto; border: 0; border-radius: var(--sheet); padding: 26px; background: var(--panel); color: var(--paper); }
 dialog[open] { display: grid; gap: 16px; }
 dialog::backdrop { background: #030a06b0; }
 dialog > button { justify-self: start; }
@@ -275,7 +285,6 @@ dialog h3 + p { color: var(--soft); }
 @media (max-width: 540px) and (max-aspect-ratio: 7999/10000) {
   .seat { max-width: min(104px, 28vw, max(80px, 17dvh), var(--room, 168px)); padding-inline: 6px; }
   .seat .role { font-size: 13px; }
-  .seat.defending .role, .seat.taking .role, .seat.attacking .role { padding-inline: 4px; }
 }
 @media (max-width: 380px) {
   .seat { padding-inline: 4px; }
@@ -316,7 +325,6 @@ dialog h3 + p { color: var(--soft); }
   .seat .name { font-size: 15px; }
   .seat .name b { margin-left: 5px; }
   .seat .role { font-size: 13px; line-height: 1.1; }
-  .seat.defending .role, .seat.taking .role, .seat.attacking .role { padding: 0 7px 1px; margin-top: 0; }
   .deck .suit { width: 15px; height: 15px; }
 }
 @media (max-height: 420px) and (min-aspect-ratio: 4/5) {

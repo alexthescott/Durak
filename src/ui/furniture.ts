@@ -61,7 +61,7 @@ export function buildFurniture(
   for (const { material, inset, width } of trim) {
     const band = trace(new Shape(), inset)
     band.holes.push(trace(new Path(), inset + width))
-    // A hair above the top: enough to win, too little to see.
+    // Slightly above the top, so that the two surfaces don't flicker through each other.
     const strip = new Mesh(new ShapeGeometry(band, 72).rotateX(-Math.PI / 2).translate(0, 0.003, 0), material())
     strip.receiveShadow = true
     strip.renderOrder = 2
@@ -93,7 +93,7 @@ export function buildFurniture(
     ground.renderOrder = 4
     out.push(ground)
   }
-  // A phone held upright has no table to spare.
+  // The table on an upright phone is too small for anything but cards.
   const things = portrait ? [] : props()
   const standing = things.map((thing) => new Box3().setFromObject(thing))
   out.push(...mergeStill(things))

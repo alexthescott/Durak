@@ -86,7 +86,7 @@ export class Picture {
   }
 
   /**
-   * Call when the graphics card has forgotten everything. Three.js uploads textures and shapes again
+   * Call when the graphics card has lost its memory. Three.js uploads textures and shapes again
    * by itself, but the reflections were made on the card, so there is no copy.
    */
   restore(): void {

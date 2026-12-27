@@ -230,7 +230,7 @@ export class HostRoom implements Room {
     if (this.ended || this.room.handover) return
     // They were there when the host was asked to choose, but may have gone since.
     if (!this.heirs.some((m) => m.id === id)) {
-      return this.onError(`${this.member(id)?.name ?? 'They'} can’t take over right now, so you are still the host`)
+      return this.onError(`${this.member(id)?.name ?? 'They'} can't take over right now, so you are still the host`)
     }
     this.offer = { id, at: this.now() }
     this.send(this.member(id)!, { t: 'offer' })
@@ -492,7 +492,7 @@ export class HostRoom implements Room {
     try {
       this.room.game = play(this.room.game, id, action)
     } catch (err) {
-      // Pressing "done" just as the round moves on needs no scolding; the new state says it all.
+      // Pressing "done" just as the round moves on is not an error worth showing. The player sees the new state.
       if (err instanceof IllegalMove) return action.type === 'done' ? '' : err.message
       throw err
     }

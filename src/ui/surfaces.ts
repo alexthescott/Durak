@@ -276,7 +276,7 @@ export function carpet(): CanvasTexture {
   })
 }
 
-/** Uneven wear, for roughness maps: bright is rough, dark is polished by years of sleeves. */
+/** Uneven wear, for roughness maps: bright is rough, dark is polished. */
 export function smudges(span: number, strength = 0.4): CanvasTexture {
   const t = tile(512, span, (ctx, size) => {
     ctx.fillStyle = '#c8c8c8'

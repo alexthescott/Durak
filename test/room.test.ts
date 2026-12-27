@@ -357,7 +357,7 @@ describe('rooms', () => {
     expect(host.view.members[1]).toMatchObject({ bot: false, online: true })
   })
 
-  it('hands a leaver’s cards to the computer and frees the seat afterwards', async () => {
+  it("hands a leaver's cards to the computer and frees the seat afterwards", async () => {
     const { host } = await makeHost()
     const a = await makeGuest('Ann')
     host.addBot()

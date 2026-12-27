@@ -86,9 +86,9 @@ export type Action =
   | { type: 'defend'; bout: number; card: Card; target: Card }
   | { type: 'bounce'; bout: number; card: Card; to: string }
   | { type: 'take'; bout: number }
-  /** `ranks` is how many ranks the player could see; if a new one landed meanwhile, ask again. */
+  /** `ranks` is how many ranks the player could see; if a new one was played meanwhile, ask again. */
   | { type: 'done'; bout: number; ranks: number; defender: string }
-  /** Trades the two of trumps for the trump card under the deck. Fine at any time, so it names no bout. */
+  /** Trades the two of trumps for the trump card under the deck. Allowed at any time, so it does not name a bout. */
   | { type: 'swap' }
 
 export class IllegalMove extends Error {}
@@ -203,7 +203,7 @@ export function play(before: Game, id: string, action: Action): Game {
       game.table.push({ attack: action.card, by: id })
       if (newRank) reopen(game)
       me.done = false
-      // The defender gave up on a different table, so this one is theirs to decide on again.
+      // A new card gives the defender the choice between defending and taking again.
       delete game.taking
       break
     }
@@ -256,12 +256,12 @@ export function play(before: Game, id: string, action: Action): Game {
       break
     }
     default:
-      // Actions arrive over the network, so the type is only a promise.
+      // Actions arrive over the network, so `type` can be anything.
       throw new IllegalMove('Unknown move')
   }
 
-  // This asks who is still in it, not who holds a card that fits: ending early for want of one would
-  // tell everybody so.
+  // Counts everyone with cards who hasn't passed, even without a card that fits. Ending early because nobody has
+  // one would reveal what they hold.
   const canAdd = game.players.some((p) => p.id !== game.defender && p.hand.length > 0 && !p.done)
   if (game.taking) {
     if (!canAdd || roomForAttacks(game.table, defender.hand.length) < 1) endBout(game, 'taken')
@@ -339,7 +339,7 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   // A defender who held attacks next, unless the attack was bounced to them from their left: the
   // turn has already gone past them, so it carries on. (If they bounced too, they are skipped for
   // that below.) One who took misses that turn.
-  // Bouncing only matters here: anyone who wasn't about to attack owes nothing in later bouts.
+  // Bouncing only matters here: anyone who wasn't about to attack doesn't lose a turn in later bouts.
   const attacksNext = kind === 'beaten' && defender.hand.length > 0 && (!sentBack || bouncers.has(defender.id))
   const due = attacksNext ? defender.id : nextWithCards(game, defender.id)
   let next = due

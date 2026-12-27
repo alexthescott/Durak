@@ -640,7 +640,7 @@ describe('whole games', () => {
     }
   })
 
-  // From these hands, three computers used to pass the same cards round in circles forever.
+  // With fixed habits, computers holding these hands pass the same cards round in circles forever.
   it.each<[Card[][], Suit]>([
     [[['Hearts3', 'Hearts13', 'Diamonds13', 'Clubs13', 'Spades3'], ['Diamonds11', 'Diamonds12', 'Spades6'], [], ['Clubs6', 'Diamonds14']], 'Spades'],
     [[['Spades11', 'Spades12', 'Hearts12', 'Spades13'], [], [], ['Hearts6', 'Spades10', 'Hearts10', 'Clubs10', 'Diamonds6', 'Diamonds10'], ['Clubs12'], []], 'Diamonds'],

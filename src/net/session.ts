@@ -13,7 +13,7 @@ const hostKey = (code: string) => `durak:host:${code}`
 const guestKey = (code: string) => `durak:guest:${code}`
 const tabKey = (code: string) => `durak:tab:${code}`
 const LAST_ROOM = 'durak:last'
-/** An evening of cards. After that, opening the app starts on the front page. */
+/** How long the app goes back to the last room by itself. After that, it opens on the front page. */
 const COME_BACK_FOR = 12 * 60 * 60 * 1000
 
 interface Stored<T> {
@@ -74,7 +74,7 @@ function tryLock(name: string): Promise<boolean> {
     navigator.locks
       .request(name, { ifAvailable: true }, (lock) => {
         resolve(lock !== null)
-        // Held until this promise settles, which is never: closing the tab releases it.
+        // The promise never settles, so the tab holds the lock until it closes.
         return lock ? new Promise<void>(() => {}) : undefined
       })
       .catch(reject)

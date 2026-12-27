@@ -202,7 +202,7 @@ function showHome(message = ''): void {
   const invited = codeInUrl()
 
   const name = h('input', {
-    id: 'name', maxlength: 16, required: true, autocomplete: 'nickname', value: savedName(), placeholder: 'What should we call you?',
+    id: 'name', maxlength: 16, required: true, autocomplete: 'nickname', value: savedName(),
   })
   const code = h('input', {
     id: 'code', class: 'code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false',
@@ -210,7 +210,7 @@ function showHome(message = ''): void {
   })
   const named = (): string | null => {
     if (!name.value.trim()) {
-      // Browsers count spaces as a name, and would say nothing.
+      // Browsers accept spaces as a name, and would not show a message.
       name.value = ''
       name.reportValidity()
       name.focus()
@@ -236,7 +236,7 @@ function showHome(message = ''): void {
   const nameField = h('label', { class: 'field' }, h('span', {}, 'Your name'), name)
   const actions = invited
     ? h('form', { onsubmit: (e) => { e.preventDefault(); join(invited) } },
-        h('p', { class: 'invite' }, 'You have a seat waiting in room ', h('strong', {}, invited), '.'),
+        h('p', { class: 'invite' }, 'You are invited to room ', h('strong', {}, invited), '.'),
         nameField,
         h('button', { class: 'primary', type: 'submit' }, 'Join the game'),
         h('button', { class: 'quiet', type: 'button', onclick: () => { history.replaceState(null, '', location.pathname); showHome() } },
@@ -261,7 +261,7 @@ function showHome(message = ''): void {
   render(ui,
     h('section', { class: 'home' },
       h('h1', {}, 'Durak'),
-      h('p', { class: 'lede' }, 'A card game for two to six people. Nobody wins. One of you ends up the fool.'),
+      h('p', { class: 'lede' }, 'A card game for two to six people. The last one holding cards is the fool.'),
       message && h('p', { class: 'notice', role: 'alert' }, message),
       actions,
       h('button', { id: 'rules', class: 'quiet', type: 'button', onclick: showLesson }, 'How to play'),
@@ -279,7 +279,7 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
     opened = await open()
   } catch (err) {
     console.error(err)
-    return showHome('That did not work. Check your connection and try again.')
+    return showHome('Could not open the room. Check your connection and try again.')
   }
   if (!opened) return showHome()
   selected = null
@@ -290,7 +290,7 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
   sitIn(opened)
 }
 
-/** What happened while nobody was looking at the table isn't news any more. */
+/** What happened while nobody was looking at the table is not announced. */
 function catchUp(game: GameView | undefined): void {
   lastGame = undefined
   lastBout = game?.bout ?? 0
@@ -373,8 +373,8 @@ function showSearching(): void {
   const slow = Date.now() - searchingSince > 10_000
   const [title, detail] =
     status === 'offline'
-      ? ['Connecting', slow && 'This is taking a while. A firewall or VPN may be blocking the connection.']
-      : [`Looking for room ${code}`, slow && 'Nobody is answering. Check the code, and ask the host to keep their tab open.']
+      ? ['Connecting', slow && 'Still trying. A firewall or VPN might be blocking the connection.']
+      : [`Looking for room ${code}`, slow && 'The host is not answering. Check the code, and ask them to keep their tab open.']
   table.showLobby([room!.me], room!.me)
   render(ui,
     h('section', { class: 'panel' },
@@ -405,7 +405,7 @@ function connectionNotice(): HTMLElement | false {
       h('button', { id: 'back', onclick: () => room!.back() }, 'Take over'))
   }
   return h('p', { class: 'banner', role: 'alert' },
-    status === 'offline' ? 'You are offline. Reconnecting.' : 'Lost the host. The game continues when they are back.')
+    status === 'offline' ? 'You are offline. Reconnecting.' : 'The host is offline. The game continues when they are back.')
 }
 
 function topBar(withCode = true): HTMLElement {
@@ -498,7 +498,7 @@ function playCard(card: Card): void {
   else if (options.role === 'attack' && game.table.length > 0) {
     const fits = tableRanks(game.table).has(rankOf(card))
     toast(fits ? `${nameOf(game.defender)} has no cards left to answer with` : 'You can only add ranks already on the table')
-  } else toast(game.taking && options.role === 'defend' ? 'You are already taking the cards' : 'Not yet')
+  } else toast(game.taking && options.role === 'defend' ? 'You are already taking the cards' : "You can't play a card yet")
 }
 
 function playOnto(target: Card): void {
@@ -662,7 +662,7 @@ function handKeys(game: GameView, options: Options): HTMLElement {
 
 function resultTitle(game: GameView): string {
   const { durak } = game.over!
-  if (durak === null) return 'A draw. No fool this time.'
+  if (durak === null) return 'A draw, so nobody is the fool'
   // They may have left since, so the room remembers their name.
   return durak === room!.me ? 'You are the durak' : `${room!.view!.durak ?? nameOf(durak)} is the durak`
 }
@@ -710,7 +710,7 @@ function placeLabels(): void {
 // --- Dialogs ------------------------------------------------------------------------------------
 
 function openDialog(...content: (Node | string | false | null | undefined)[]): void {
-  render(dialog, ...content, h('button', { class: 'primary', onclick: () => dialog.close() }, 'Close'))
+  render(dialog, ...content, h('button', { onclick: () => dialog.close() }, 'Back'))
   // Opening a dialog focuses the first thing in it that can be. That should be its title, not a control.
   const title = dialog.querySelector('h2')
   title?.setAttribute('tabindex', '-1')
@@ -730,7 +730,7 @@ function showMenu(): void {
     host && !host.playing && lookPickers(host, 'menu-'),
     host?.hasBots && !host.playing && levelPicker(host, 'menu-'),
     host?.hasBots && speedPicker(host, 'menu-'),
-    host?.playing && h('p', { class: 'hint' }, `The table${host.hasBots ? ', cards and computer level' : ' and cards'} can be changed between games.`),
+    host?.playing && h('p', { class: 'hint' }, `You can change the table${host.hasBots ? ', cards and computer level' : ' and cards'} between games.`),
     host && others.length + host.removed.length > 0 && h('h3', {}, 'Players'),
     host && others.length + host.removed.length > 0 && h('ul', { class: 'people' },
       ...others.map((m) => h('li', {}, h('span', {}, m.name),
@@ -739,11 +739,11 @@ function showMenu(): void {
             h('button', { class: 'quiet', onclick: () => { host.coverFor(m.id); dialog.close() } }, 'Let the computer play'),
           h('button', { class: 'quiet', onclick: () => { host.remove(m.id); dialog.close() } }, 'Remove')))),
       ...removedPeople(host)),
-    h('h3', {}, 'For you'),
+    h('h3', {}, 'Your settings'),
     h('div', {},
       toggle('nudge', 'vibrate' in navigator && canShare() ? 'Sound and buzz when it is your turn' : 'Play a sound when it is your turn'),
-      toggle('autopass', 'Pass for me when I have nothing to add'),
-      toggle('highlight', 'Highlight the cards I can play')),
+      toggle('autopass', 'Pass when you have nothing to add'),
+      toggle('highlight', 'Highlight the cards you can play')),
     h('div', { class: 'row' },
       h('button', { onclick: () => void invite(room!.code) }, inviteLabel()),
       h('button', { id: 'rules', onclick: () => { dialog.close(); showLesson() } }, 'How to play'),
@@ -751,7 +751,7 @@ function showMenu(): void {
         ? h('button', { class: 'danger', id: 'handover', onclick: () => showLeaving(host) }, 'Leave the room')
         : h('button', { class: 'danger', id: 'leave', onclick: leave }, host ? 'Close the room' : 'Leave the room'),
     ),
-    host !== null && h('p', { class: 'hint' }, 'The game runs in your browser. Someone else has to take over if you leave.'),
+    host !== null && h('p', { class: 'hint' }, 'The game runs in your browser, so someone else has to take over if you leave.'),
   )
 }
 
@@ -761,7 +761,7 @@ function showLeaving(host: HostRoom): void {
   dialog.close()
   openDialog(
     h('h2', {}, 'Who hosts when you leave?'),
-    h('p', {}, 'The room carries on in their browser, and the invite link stays the same.',
+    h('p', {}, 'The room moves to their browser, and the invite link stays the same.',
       game && !game.over ? ' The computer plays your cards.' : ''),
     h('div', { class: 'row' },
       ...host.heirs.map(({ id, name }) =>
