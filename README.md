@@ -84,7 +84,7 @@ The table is drawn with Three.js: physically based materials, one soft-shadowed 
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
 | `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table and `picture.ts` draws it. `settings.ts` defines the themes. |
 | `bench` | Times the renderer, and checks its shortcuts don't change the picture. |
-| `test`, `e2e` | Unit tests, and a full game between three real browsers. |
+| `test`, `e2e` | Unit tests, a full game between three real browsers, and a careless player. |
 
 ## Development
 
@@ -93,6 +93,7 @@ npm install
 npm run dev         # local server
 npm test            # rules and networking
 npm run test:e2e    # needs Chromium: npx playwright install chromium
+npm run test:messy  # pastes, clicks and rotates like a careless player; needs Chromium too
 npm run bench       # times the renderer on a fixed position
 npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card
 npm run build       # static site in dist/

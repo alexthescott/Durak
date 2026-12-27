@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { botMove } from '../src/engine/bot'
-import { cleanCode, isCode, loadIdentity, newCode, newIdentity, roomSecret } from '../src/net/crypto'
+import { cleanCode, isCode, loadIdentity, newCode, newIdentity, roomSecret, typedCode } from '../src/net/crypto'
 import type { RoomSecret } from '../src/net/crypto'
 import { GuestRoom } from '../src/net/guest'
 import { HostRoom, STALLED_AFTER, TAKE_COUNTDOWN, TAKE_GRACE, newRoom } from '../src/net/host'
@@ -113,6 +113,15 @@ describe('codes', () => {
     for (let i = 0; i < 100; i++) expect(isCode(newCode())).toBe(true)
     expect(cleanCode(' k7q-x2m ')).toBe(code)
     expect(isCode('K7QX2')).toBe(false)
+  })
+  it('can be typed, or pasted as an invite link', () => {
+    expect(typedCode(' k7q-x2m ')).toBe(code)
+    expect(typedCode(`https://example.com/Durak/#${code}`)).toBe(code)
+    expect(typedCode(`Come and play Durak https://example.com/Durak/#${code} `)).toBe(code)
+    // "https" and an "a" would do for a code.
+    expect(typedCode('https://alexthescott.github.io/Durak/')).toBe('')
+    expect(typedCode('K7QX2')).toBe('')
+    expect(typedCode('')).toBe('')
   })
 })
 
@@ -369,6 +378,49 @@ describe('rooms', () => {
     expect(host.view.members).toHaveLength(2)
     host.start()
     expect(host.view.members.map((m) => m.name)).not.toContain('Ann')
+  })
+
+  it('does not deal, or change anything, when everyone else has left', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await settle()
+    host.start()
+    await settle()
+    a.guest.leave()
+    await settle()
+    expect(host.view.members[1]).toMatchObject({ name: 'Ann', gone: true })
+    const { game } = (host as unknown as { room: SavedRoom }).room
+    game!.over = { durak: host.me }
+    const errors: string[] = []
+    host.onError = (e) => errors.push(e)
+    host.start()
+    expect(errors).toEqual(['You need at least two players'])
+    expect(host.view.members).toHaveLength(2)
+    expect(host.view.game!.over).toBeDefined()
+  })
+
+  it('takes moves from a guest whose clock was set back', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await settle()
+    host.start()
+    await settle()
+    const { game } = (host as unknown as { room: SavedRoom }).room
+    const [me, ann] = [host.me, a.guest.me]
+    Object.assign(game!, { attacker: ann, defender: me })
+    const attack = () => a.guest.act({
+      type: 'attack', bout: 1, card: a.guest.view!.game!.hand.find((c) => c.endsWith('7'))!, defender: me,
+    })
+    game!.players.find((p) => p.id === ann)!.hand = ['Spades7', 'Hearts7', 'Clubs9']
+    host.setSpeed('slow')
+    await settle()
+    attack()
+    await settle()
+    expect(host.view.game!.table).toHaveLength(1)
+    clock -= 60_000
+    attack()
+    await settle()
+    expect(host.view.game!.table).toHaveLength(2)
   })
 
   it('tells guests when they are removed or the room closes', async () => {
@@ -697,6 +749,19 @@ describe('handing the room over', () => {
     expect(errors).toEqual(['Ben did not answer, so you are still the host'])
     expect([host.status, host.handingTo]).toEqual(['joined', undefined])
     expect(b.heir.host).toBeUndefined()
+  })
+
+  it('says so if the guest has just gone', async () => {
+    const { host } = await makeHost()
+    const b = await makeGuest('Ben')
+    await settle()
+    b.guest.leave()
+    await settle()
+    const errors: string[] = []
+    host.onError = (e) => errors.push(e)
+    host.handTo(b.guest.me)
+    expect(errors).toHaveLength(1)
+    expect(host.handingTo).toBeUndefined()
   })
 
   it('finishes after the old host reloads halfway, and never has two hosts', async () => {

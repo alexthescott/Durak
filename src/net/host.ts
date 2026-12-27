@@ -139,9 +139,10 @@ export class HostRoom implements Room {
 
   start(): void {
     if (this.playing) return
-    this.room.members = this.room.members.filter((m) => !m.gone)
-    const ids = this.room.members.map((m) => m.id)
+    const members = this.room.members.filter((m) => !m.gone)
+    const ids = members.map((m) => m.id)
     if (ids.length < MIN_PLAYERS) return this.onError('You need at least two players')
+    this.room.members = members
     this.room.game = newGame(ids, cryptoRandomInt)
     this.thinkingSince = this.now()
     delete this.room.durak
@@ -226,7 +227,11 @@ export class HostRoom implements Room {
    * this browser can't go back to hosting. It repeats itself until they confirm.
    */
   handTo(id: string): void {
-    if (this.ended || this.room.handover || !this.heirs.some((m) => m.id === id)) return
+    if (this.ended || this.room.handover) return
+    // They were there when the host was asked to choose, but may have gone since.
+    if (!this.heirs.some((m) => m.id === id)) {
+      return this.onError(`${this.member(id)?.name ?? 'They'} can’t take over right now, so you are still the host`)
+    }
     this.offer = { id, at: this.now() }
     this.send(this.member(id)!, { t: 'offer' })
     this.onChange()
@@ -558,6 +563,7 @@ export class HostRoom implements Room {
         online: m.id === this.me || m.bot || this.online.has(m.id),
         bot: m.bot,
         ...(this.stalled.has(m.id) && { stalled: true }),
+        ...(m.gone && { gone: true }),
         losses: m.losses,
       })),
       ...(game && { game: viewFor(game, id) }),

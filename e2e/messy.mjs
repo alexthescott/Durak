@@ -1,0 +1,162 @@
+/**
+ * Does what people do rather than what they should: pastes the wrong thing, clicks the wrong button,
+ * holds on while the screen changes, and turns the phone. Run with `npm run test:messy`.
+ */
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { build, preview } from 'vite'
+import { chromium } from 'playwright'
+import { startBroker } from './broker.mjs'
+
+const PORT = 9700 + Math.floor(Math.random() * 200)
+const started = Date.now()
+const log = (message) => console.log(`${((Date.now() - started) / 1000).toFixed(1).padStart(5)}s  ${message}`)
+
+process.env.VITE_BROKERS = `ws://127.0.0.1:${PORT + 1000}`
+const outDir = `node_modules/.e2e/${PORT}`
+await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } })
+const site = await preview({ logLevel: 'error', build: { outDir }, preview: { port: PORT, strictPort: true } })
+const broker = await startBroker(PORT + 1000)
+const system = '/opt/pw-browsers/chromium'
+const browser = await chromium.launch({
+  ...(existsSync(system) && { executablePath: system }),
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+})
+const url = `http://localhost:${PORT}/`
+const errors = []
+
+async function person(name) {
+  const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce' })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15_000)
+  page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
+  return page
+}
+async function join(page, code, name) {
+  await page.goto('about:blank')
+  await page.goto(`${url}#${code}`)
+  await page.fill('#name', name)
+  await page.click('text=Join the game')
+}
+const middle = async (locator) => {
+  const { x, y, width, height } = await locator.boundingBox()
+  return [x + width / 2, y + height / 2]
+}
+const people = (page) => page.locator('.lobby .people li').count()
+const seated = (page, n) => page.waitForFunction((want) => document.querySelectorAll('.lobby .people li').length === want, n)
+
+try {
+  const [alex, sam, kim] = await Promise.all(['Alex', 'Sam', 'Kim'].map(person))
+
+  await alex.goto(`${url}#%E0%A4%A`)
+  await alex.fill('#name', '   ')
+  await alex.click('text=Host a game')
+  assert.equal(await alex.evaluate(() => document.querySelector('#name').validity.valueMissing), true, 'spaces pass for a name')
+  await alex.fill('#name', 'Alex')
+  await alex.click('text=Host a game')
+  const code = await alex.textContent('.roomcode')
+  log('a broken link still opens the front page, and a name needs letters')
+
+  await sam.goto(url)
+  await sam.fill('#name', 'Sam')
+  await sam.fill('#code', `${url}#${code}`)
+  await sam.click('.join button')
+  await seated(alex, 2)
+  log('the whole invite link works as a room code')
+
+  await alex.click('#menu')
+  const { x, y } = await alex.locator('dialog').boundingBox()
+  await alex.mouse.click(x + 8, y + 60)
+  assert.ok(await alex.locator('dialog').isVisible(), 'the edge of the menu closes it')
+  await alex.mouse.click(3, 200)
+  await alex.waitForSelector('dialog', { state: 'hidden' })
+  log('the menu closes from outside, not from its own edge')
+
+  // Someone leaves, which redraws the lobby, while the host holds a button down.
+  for (const how of ['mouse', 'keyboard']) {
+    const before = await people(alex)
+    if (how === 'mouse') {
+      await alex.mouse.move(...(await middle(alex.locator('#bot'))))
+      await alex.mouse.down()
+    } else {
+      await alex.focus('#bot')
+      await alex.keyboard.down('Space')
+    }
+    await sam.click('#menu')
+    await sam.click('#leave')
+    await alex.waitForTimeout(500)
+    if (how === 'mouse') await alex.mouse.up()
+    else await alex.keyboard.up('Space')
+    // One left and one computer came.
+    await alex.waitForSelector(`.lobby .people li:nth-child(${before}) .hint:text("computer")`)
+    assert.equal(await people(alex), before, `a press with the ${how} was lost`)
+    await join(sam, code, 'Sam')
+    await seated(alex, before + 1)
+  }
+  log('a press survives the screen changing under it')
+
+  await alex.click('.lobby .people li:has(.hint:text("computer")) button')
+  await alex.click('.lobby .people li:has(.hint:text("computer")) button')
+  await seated(alex, 2)
+  await alex.click('#start')
+  for (const p of [alex, sam]) await p.waitForSelector('.keys button:nth-of-type(6)', { state: 'attached' })
+  const opener = (await alex.locator('.keys button', { hasText: 'playable' }).count()) === 6 ? alex : sam
+  const cards = () => opener.locator('.keys button[id^=card]').count()
+  await opener.mouse.click(280, 350, { button: 'right' })
+  await opener.waitForTimeout(500)
+  assert.equal(await cards(), 6, 'a right click played a card')
+
+  // Turned while a card is on its way, there and back, and the cards are still where they look to be.
+  for (const [width, height] of [[390, 844], [844, 390], [320, 568], [844, 390]]) await opener.setViewportSize({ width, height })
+  await opener.waitForTimeout(500)
+  await opener.mouse.click(422, 350)
+  await opener.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 5)
+  const tag = () => opener.locator('.seat').first().evaluate((el) => el.style.transform)
+  const near = await tag()
+  await opener.mouse.move(422, 150)
+  await opener.mouse.wheel(0, -400)
+  await opener.waitForFunction((was) => document.querySelector('.seat').style.transform !== was, near)
+  log('only the main button plays a card, also after turning the phone, and the wheel still zooms after that')
+
+  await join(kim, code, 'Kim')
+  await kim.waitForSelector('text=You will be dealt in next game')
+  // The menu of a guest is open at the moment they become the host.
+  await sam.click('#menu')
+  await alex.click('#menu')
+  await alex.click('#handover')
+  await alex.click('[id^=heir]:text("Sam")')
+  await alex.waitForSelector('text=Sam hosts room')
+  await sam.waitForSelector('dialog', { state: 'hidden' })
+  await sam.click('#menu')
+  // Kim could take over, so leaving asks who should host instead of just going.
+  await sam.waitForSelector('dialog #handover')
+  await sam.keyboard.press('Escape')
+  log('a guest who becomes the host is not left with the menu of a guest')
+
+  // The front page has the most to fit, and an invitation has the most on it.
+  await alex.goto('about:blank')
+  await alex.goto(`${url}#ABC234`)
+  for (const [width, height] of [[844, 390], [390, 844], [667, 375], [375, 667], [450, 500], [653, 280]]) {
+    await alex.setViewportSize({ width, height })
+    await alex.waitForFunction(() => {
+      const home = document.querySelector('.home')
+      home.scrollTop = 0
+      const first = home.querySelector('h1').getBoundingClientRect()
+      home.scrollTop = 9999
+      const last = [...home.querySelectorAll('button')].at(-1).getBoundingClientRect()
+      return first.top >= 0 && last.bottom <= innerHeight
+    }, null, { timeout: 5000 })
+  }
+  log('all of the front page can be reached, whichever way the phone is held')
+
+  assert.deepEqual(errors, [])
+  log('passed')
+} catch (err) {
+  console.error(err, errors)
+  process.exitCode = 1
+} finally {
+  await browser.close()
+  await broker.stop()
+  await site.close()
+  process.exit()
+}

@@ -15,6 +15,8 @@ export interface MemberView {
   bot: boolean
   /** The game has been waiting a while for them, though they are connected. */
   stalled?: boolean
+  /** Left for good. They are only still listed because the computer is playing out their hand. */
+  gone?: boolean
   /** Games lost since the room opened. */
   losses: number
 }

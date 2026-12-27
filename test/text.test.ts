@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest'
+import { optionsFor } from '../src/engine/view'
 import type { GameView } from '../src/engine/view'
-import { playLines, stoppedLine, swapLine, tableLines } from '../src/ui/text'
+import { playLines, statusLine, stoppedLine, swapLine, tableLines } from '../src/ui/text'
 
 const nameOf = (id: string) => ({ a: 'Ann', b: 'Ben', c: 'Cat' })[id]!
 const view = (table: GameView['table'], bout = 1): GameView => ({
   trumpCard: 'Hearts2', deck: 20, discard: 0, bout, attacker: 'a', defender: 'b', finished: [], table, hand: [],
   players: ['a', 'b', 'c'].map((id) => ({ id, cards: 6, done: false })),
+})
+
+describe('the status line', () => {
+  it('tells an empty hand from being out of the game', () => {
+    const line = (v: GameView, me: string) => statusLine(v, me, optionsFor(v, me), null, nameOf)
+    const opened = view([{ attack: 'Clubs5', by: 'a' }])
+    expect(line(opened, 'a')).toBe('You have played every card. You draw more when the round ends.')
+    expect(line({ ...opened, deck: 0, finished: ['a'] }, 'a')).toMatch(/^You are out/)
+    expect(line(opened, 'd')).toBe('You will be dealt in next game.')
+  })
 })
 
 describe('the table in words', () => {

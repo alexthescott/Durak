@@ -51,8 +51,9 @@ export function statusLine(
     if (options.attacks.size > 0) return `You can add a ${rankList(view)} against ${defender}.`
     return `Nothing to add against ${defender}.`
   }
+  if (view.finished.includes(me)) return 'You are out, and not the fool. Sit back and watch.'
   const seated = view.players.some((p) => p.id === me)
-  return seated ? 'You are out, and not the fool. Sit back and watch.' : 'You will be dealt in next game.'
+  return seated ? 'You have played every card. You draw more when the round ends.' : 'You will be dealt in next game.'
 }
 
 export function boutLine(view: GameView, me: string, nameOf: (id: string) => string): string {

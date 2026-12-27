@@ -24,6 +24,13 @@ export function newCode(): string {
 export const cleanCode = (raw: string): string =>
   [...raw.toUpperCase()].filter((c) => CODE_ALPHABET.includes(c)).join('').slice(0, CODE_LENGTH)
 
+/** The room code someone typed, or the one in an invite link they pasted instead. Empty if there is none. */
+export function typedCode(raw: string): string {
+  const code = [...raw.slice(raw.lastIndexOf('#') + 1).toUpperCase()].filter((c) => CODE_ALPHABET.includes(c)).join('')
+  // Not cut to size: the start of some other text would pass for the code of a room that isn't there.
+  return isCode(code) ? code : ''
+}
+
 export const isCode = (code: string): boolean => cleanCode(code) === code && code.length === CODE_LENGTH
 
 export const toBase64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes))

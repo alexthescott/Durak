@@ -175,6 +175,7 @@ export class TableScene {
     this.clear()
     this.layout.setSeats([], '')
     this.view.closeUp = true
+    this.view.controls.enabled = false
     this.resize()
   }
 
@@ -263,6 +264,7 @@ export class TableScene {
   private leaveCloseUp(): void {
     if (!this.view.closeUp) return
     this.view.closeUp = false
+    this.view.controls.enabled = true
     this.resize()
   }
 
@@ -582,12 +584,17 @@ export class TableScene {
     })
     canvas.addEventListener('pointerleave', () => this.hover(null))
     canvas.addEventListener('pointerdown', (e) => {
+      // The other mouse buttons don't play cards.
+      if (e.button !== 0) return void (pressed = null)
       const at = point(e)
       pressed = this.handAt(at) ?? this.targetAt(at)
       this.view.controls.enabled = !pressed && !this.view.closeUp
       this.hover(this.handAt(at))
     })
     canvas.addEventListener('pointerup', (e) => {
+      // A press on a card switched the controls off, and the wheel needs them.
+      this.view.controls.enabled = !this.view.closeUp
+      if (e.button !== 0) return
       const at = point(e)
       const card = this.handAt(at)
       const target = card ? null : this.targetAt(at)

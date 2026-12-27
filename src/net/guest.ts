@@ -25,6 +25,8 @@ export class GuestRoom implements Room {
   private promoted = false
   private ended: 'full' | 'removed' | 'closed' | undefined
   private pending: { n: number; action: Action; sentAt: number } | undefined
+  /** The last move the host has dealt with. */
+  private acked = 0
   private lastHeard = -Infinity
   private lastPing = -Infinity
   private shown: RoomStatus = 'offline'
@@ -56,7 +58,9 @@ export class GuestRoom implements Room {
   act(action: Action): void {
     // One move at a time: the next one depends on how the host answers this one.
     if (this.pending || !this.hostPub) return
-    this.pending = { n: this.now(), action, sentAt: this.now() }
+    // Counts on from the last move even if this computer's clock was set back, or the host would take
+    // every new move for an old one.
+    this.pending = { n: Math.max(this.now(), this.acked + 1), action, sentAt: this.now() }
     this.sendPending()
   }
 
@@ -98,6 +102,7 @@ export class GuestRoom implements Room {
     const message = body as HostMessage
     switch (message.t) {
       case 'state':
+        this.acked = Math.max(this.acked, message.acked)
         if (this.pending && message.acked >= this.pending.n) this.pending = undefined
         // A repeat of what we already have may be late, so it can't tell us how much time is left.
         if (!this.view || message.view.rev > this.view.rev) {

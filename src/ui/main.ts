@@ -7,7 +7,7 @@ import { MAX_PLAYERS, MIN_PLAYERS, swapCard, tableRanks, unbeaten } from '../eng
 import { optionsFor } from '../engine/view'
 import type { TablePair } from '../engine/game'
 import type { GameView, Options } from '../engine/view'
-import { CODE_LENGTH, cleanCode, isCode } from '../net/crypto'
+import { CODE_LENGTH, cleanCode, isCode, typedCode } from '../net/crypto'
 import { HostRoom } from '../net/host'
 import type { GuestRoom } from '../net/guest'
 import type { MemberView, Room } from '../net/protocol'
@@ -71,7 +71,8 @@ function suitIcon(card: Card): Element {
 
 const savedName = (): string => localStorage.getItem('durak:name') ?? ''
 const codeInUrl = (): string => {
-  const code = cleanCode(decodeURIComponent(location.hash.slice(1)))
+  // Spaces and the like arrive escaped. They aren't part of a code, and a broken link must not stop the page.
+  const code = cleanCode(location.hash.slice(1).replace(/%[0-9a-f]{0,2}/gi, ''))
   return isCode(code) ? code : ''
 }
 const inviteLink = (code: string): string => `${location.origin}${location.pathname}#${code}`
@@ -194,11 +195,13 @@ function showHome(message = ''): void {
     id: 'name', maxlength: 16, required: true, autocomplete: 'nickname', value: savedName(), placeholder: 'What should we call you?',
   })
   const code = h('input', {
-    id: 'code', class: 'code', maxlength: 12, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false',
+    id: 'code', class: 'code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false',
     placeholder: 'Room code', 'aria-label': 'Room code',
   })
   const named = (): string | null => {
     if (!name.value.trim()) {
+      // Browsers count spaces as a name, and would say nothing.
+      name.value = ''
       name.reportValidity()
       name.focus()
       return null
@@ -238,8 +241,8 @@ function showHome(message = ''): void {
           class: 'join',
           onsubmit: (e) => {
             e.preventDefault()
-            const typed = cleanCode(code.value)
-            if (isCode(typed)) join(typed)
+            const typed = typedCode(code.value)
+            if (typed) join(typed)
             else toast(`Room codes have ${CODE_LENGTH} letters and numbers`)
           },
         }, code, h('button', { type: 'submit' }, 'Join')),
@@ -293,6 +296,8 @@ function sitIn(next: Room): void {
 function promoted(from: GuestRoom, to: HostRoom): void {
   if (room !== from) return to.leave()
   from.onChange = () => {}
+  // The menu was a guest's: its button for leaving would now close the room for everyone.
+  if (dialog.open && dialog.querySelector('#leave')) dialog.close()
   sitIn(to)
   toast('You are the host now. Keep this tab open.')
 }
@@ -624,7 +629,7 @@ function result(game: GameView): HTMLElement {
     host
       ? h('div', { class: 'row' },
           h('button', { id: 'lobby', onclick: () => host.toLobby() }, 'Change players'),
-          h('button', { id: 'again', class: 'primary', disabled: view!.members.length < MIN_PLAYERS, onclick: () => host.start() }, 'Deal again'),
+          h('button', { id: 'again', class: 'primary', disabled: view!.members.filter((m) => !m.gone).length < MIN_PLAYERS, onclick: () => host.start() }, 'Deal again'),
         )
       : h('p', {}, `Waiting for ${nameOf(view!.members.find((m) => m.host)!.id)} to deal again.`),
   )
@@ -653,7 +658,8 @@ function placeLabels(): void {
     following.push({ el, anchor })
     return el
   }
-  const ids = (game && !game.over ? game.players : view.members).map((p) => p.id).filter((id) => id !== room!.me)
+  // Someone who joined since the deal has no seat to put a name at yet.
+  const ids = (game ? game.players : view.members).map((p) => p.id).filter((id) => id !== room!.me)
   const tags = ids.map((id) => {
     const m = member(id)
     if (!m) return null
@@ -698,7 +704,7 @@ function openDialog(...content: (Node | string | false | null | undefined)[]): v
 
 function showMenu(): void {
   const host = room instanceof HostRoom ? room : null
-  const others = host ? room!.view!.members.filter((m) => m.id !== room!.me) : []
+  const others = host ? room!.view!.members.filter((m) => m.id !== room!.me && !m.gone) : []
   const inGame = (id: string) => {
     const game = room!.view!.game
     return game && !game.over && game.players.some((p) => p.id === id && p.cards > 0)
@@ -785,7 +791,15 @@ async function start(): Promise<void> {
       update()
     }
   })
-  dialog.addEventListener('click', (e) => e.target === dialog && dialog.close())
+  // Pressing beside the dialog closes it. Its own margins count as the dialog too, so go by position,
+  // and by where the press began, or selecting text and letting go outside would close it.
+  const beside = (e: MouseEvent) => {
+    const { left, right, top, bottom } = dialog.getBoundingClientRect()
+    return e.target === dialog && (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom)
+  }
+  let pressedBeside = false
+  dialog.addEventListener('pointerdown', (e) => { pressedBeside = beside(e) })
+  dialog.addEventListener('click', (e) => { if (pressedBeside && beside(e)) dialog.close() })
   // Browsers stay silent until the player has touched the page.
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, allowSound)
   everySecond(() => {
