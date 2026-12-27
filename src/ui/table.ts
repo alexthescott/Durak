@@ -1,4 +1,4 @@
-import { Box2, Group, InstancedMesh, Mesh, MeshBasicMaterial, Raycaster, Scene, Vector2, Vector3 } from 'three'
+import { Box2, Box3, Group, InstancedMesh, Mesh, MeshBasicMaterial, Raycaster, Scene, Vector2, Vector3 } from 'three'
 import type { MeshPhysicalMaterial } from 'three'
 import { suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
@@ -12,7 +12,9 @@ import { FACE_UP, Layout, MAX_FAN, spin } from './layout'
 import type { HandSlot, Screen, Spot } from './layout'
 import { backMaterial, frontMaterial } from './materials'
 import { CARD_H, CARD_T, CARD_W, cardBodyGeometry, cardFrontGeometry, foolsCap, outlineGeometry } from './models'
-import { Picture, areaSize, joinAreas } from './picture'
+import { patchAround } from './patches'
+import type { Patch } from './patches'
+import { Picture } from './picture'
 import { SETTINGS } from './settings'
 import type { Setting } from './settings'
 
@@ -33,17 +35,18 @@ interface CardMesh {
   held: boolean
 }
 
-/** The sway is redrawn once it has moved the picture this many CSS pixels. Less can't be seen. */
+/** Swaying and moving cards are redrawn once they have moved this many CSS pixels. Less can't be seen. */
 const VISIBLE_STEP = 0.33
 const MAX_CARDS = 64
 const CORNERS = [-1, 1].flatMap((x) => [-1, 1].map((y) => new Vector3((x * CARD_W) / 2, (y * CARD_H) / 2, 0)))
 /** Height of the tallest thing a shadow can fall on: the candles. */
 const TALLEST = 2.1
-/** How far a shadow's soft edge can spread, in CSS pixels. */
-const SOFT_EDGE = 14
+/** Anything lower than this, like the rim of the table, can be anywhere. */
+const LOWEST = 0.35
 
 /** Width of the four cards on the front page, in table units, before scaling. */
 const SPREAD = 3.7
+const cornersOf = (card: Mesh): Vector3[] => CORNERS.map((c) => c.clone().applyMatrix4(card.matrixWorld))
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
 export class TableScene {
@@ -59,9 +62,14 @@ export class TableScene {
   private layout = new Layout(FOV)
   private view: TableCamera
   private touch = matchMedia('(pointer: coarse)')
+  /** All shadows must be redrawn, not only those of cards that moved. */
   private shadowsStale = true
-  /** Anything other than cards in flight has changed, so the whole picture must be redrawn. */
+  /** The part of the lamp's view in which cards moved, from 0 to 1. */
+  private shadowsMoved = new Box2()
+  /** The view or the furniture has changed, so the whole picture must be redrawn. */
   private pictureStale = true
+  /** Otherwise, the parts of the screen that must be. */
+  private changed: Patch[] = []
   /** The view or the furniture changed. Cards passing the lamp may glint, but mustn't glow. */
   private glowStale = true
   private lastTick = 0
@@ -76,6 +84,8 @@ export class TableScene {
   /** Table, floor and everything lying about; replaced whole when the theme changes. */
   private furniture = new Group()
   private furnishedFor = ''
+  /** The room taken up by what stands on the table. */
+  private standing: Box3[] = []
   private lights = new Lights(this.scene)
   private cap: Group = foolsCap()
   private capDrop: { start: number } | null = null
@@ -105,7 +115,7 @@ export class TableScene {
       this.wake()
     })
 
-    this.picture = new Picture(canvas, this.scene, this.view.camera, !this.touch.matches)
+    this.picture = new Picture(canvas, this.scene, this.view.camera, this.lights.lamp, !this.touch.matches)
     this.applyLight()
     canvas.addEventListener('webglcontextrestored', () => this.restore())
     document.addEventListener('visibilitychange', () => this.repaint())
@@ -165,7 +175,9 @@ export class TableScene {
     if (key === this.furnishedFor) return
     this.furnishedFor = key
     clearFurniture(this.furniture)
-    this.furniture.add(...buildFurniture(this.setting, rx, rz, portrait, closeUp))
+    const { objects, standing } = buildFurniture(this.setting, rx, rz, portrait, closeUp)
+    this.furniture.add(...objects)
+    this.standing = standing
   }
 
   // --- What to show ---------------------------------------------------------------------------
@@ -240,7 +252,8 @@ export class TableScene {
       this.poseCap(-1)
       this.capDrop = { start: performance.now() + 700 }
     }
-    this.redraw()
+    this.onLayout()
+    this.wake()
   }
 
   /** Lifts a card as if pointed at. Used by keyboard focus. */
@@ -299,7 +312,7 @@ export class TableScene {
     for (const o of this.outlines) o.visible = false
     this.game = null
     this.cap.visible = false
-    this.glowStale = true
+    this.shadowsStale = this.pictureStale = this.glowStale = true
     this.capDrop = null
     this.hovered = null
     this.handSlots = []
@@ -308,9 +321,9 @@ export class TableScene {
   private drop(key: string): void {
     const c = this.cards.get(key)
     if (!c) return
+    this.touchUp(c)
     this.scene.remove(c.mesh)
     c.front?.dispose()
-    this.pictureStale = true
     this.cards.delete(key)
   }
 
@@ -336,7 +349,7 @@ export class TableScene {
     this.cards.set(key, card)
     this.pose(card, 1)
     card.settled = false
-    this.pictureStale = true
+    this.touchUp(card)
     return card
   }
 
@@ -377,11 +390,29 @@ export class TableScene {
     mesh.quaternion.slerpQuaternions(from.quat, to.quat, e)
     mesh.scale.setScalar(from.scale + (to.scale - from.scale) * e)
     // Cards held up to the camera would throw giant shadows on the table.
-    card.held = Boolean((to.inHand && t > 0.5) || (from.inHand && t < 0.4))
+    card.held = Boolean(to.inHand && (from.inHand || t > 0.5))
     mesh.receiveShadow = !card.held
     // Held cards overlap everything and shade cheaply, so they go first.
     mesh.renderOrder = card.held ? -1 : 0
     mesh.updateMatrixWorld()
+  }
+
+  /** Whether a card has visibly moved since it was last drawn, if it is now `t` of the way. */
+  private wouldShow(card: CardMesh, t: number): boolean {
+    const { mesh, held } = card
+    const before = cornersOf(mesh).map((c) => this.view.toScreen(c))
+    const { position, quaternion, scale } = mesh.clone(false)
+    this.pose(card, t)
+    const shows = held !== card.held || cornersOf(mesh).some((c, i) => {
+      const { x, y } = this.view.toScreen(c)
+      return Math.hypot(x - before[i]!.x, y - before[i]!.y) >= VISIBLE_STEP
+    })
+    mesh.position.copy(position)
+    mesh.quaternion.copy(quaternion)
+    mesh.scale.copy(scale)
+    mesh.updateMatrixWorld()
+    card.held = held
+    return shows
   }
 
   /** Copies every card's position into the one mesh that draws all the backs and sides. */
@@ -392,37 +423,53 @@ export class TableScene {
     this.bodies.instanceMatrix.needsUpdate = true
   }
 
-  /**
-   * The parts of the screen a card and its shadow cover, in CSS pixels from the bottom left. They
-   * are separate because a card in flight can be a long way from its shadow.
-   */
-  private areasOf(card: CardMesh): Box2[] {
-    const corners = CORNERS.map((c) => c.clone().applyMatrix4(card.mesh.matrixWorld))
-    const cover = (points: Vector3[], margin: number) => {
-      const area = new Box2()
-      for (const p of points) {
-        const { x, y } = this.view.toScreen(p)
-        area.expandByPoint(new Vector2(x, this.layout.height - y))
-      }
-      return area.expandByScalar(margin)
+  /** Has the next frame redraw a card and its shadow where they are now. */
+  private touchUp(card: CardMesh): void {
+    // Everything will be redrawn anyway.
+    if (!this.pictureStale) this.changed.push(...this.patchesOf(card))
+    if (!card.held && !this.shadowsStale) this.shadowsMoved.union(this.picture.underLamp(cornersOf(card.mesh)))
+  }
+
+  /** How high the things reach that a shadow might fall on between the table and `shadow`. */
+  private heightUnder(card: CardMesh, shadow: Box3): number {
+    let top = this.cap.visible ? TALLEST : LOWEST
+    const reach = (box: Box3) => {
+      const beside = box.min.x > shadow.max.x || box.max.x < shadow.min.x || box.min.z > shadow.max.z || box.max.z < shadow.min.z
+      if (!beside) top = Math.max(top, box.max.y)
     }
-    const areas = [cover(corners, 3)]
+    this.standing.forEach(reach)
+    for (const other of this.cards.values()) if (other !== card && !other.held) reach(new Box3().setFromPoints(cornersOf(other.mesh)))
+    return top
+  }
+
+  /** What a card and its shadow cover. They are separate because a card in flight can be a long way from its shadow. */
+  private patchesOf(card: CardMesh): Patch[] {
+    const corners = cornersOf(card.mesh)
+    const patches = [this.patchOf(corners, 3)]
     if (!card.held) {
-      // Follow the lamplight past the corners, from the tallest thing on the table down to the cloth.
+      // Follow the lamplight past the corners, from the tallest thing below them down to the cloth.
       const { position: lamp } = this.lights.lamp
-      const shadow = [0, TALLEST].flatMap((y) =>
-        corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp))),
-      )
-      areas.push(cover(shadow, SOFT_EDGE))
+      const fall = (y: number) =>
+        corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp)))
+      const floor = fall(0)
+      const top = this.heightUnder(card, new Box3().setFromPoints([...floor, ...corners]))
+      patches.push(this.patchOf([...floor, ...fall(top)], 2 + this.lights.softEdge * this.pixelsPerUnit(card.mesh)))
     }
-    // Whole pixels, and only those on screen.
-    const screen = new Box2(new Vector2(), new Vector2(this.layout.width, this.layout.height))
-    for (const area of areas) {
-      area.min.floor()
-      area.max.ceil()
-      area.intersect(screen)
-    }
-    return areas.filter((area) => areaSize(area) > 0 && !area.isEmpty())
+    return patches
+  }
+
+  /** The part of the screen that `points` cover, and `margin` pixels more. */
+  private patchOf(points: Vector3[], margin: number): Patch {
+    const flat = points.map((p) => {
+      const { x, y } = this.view.toScreen(p)
+      return new Vector2(x, this.layout.height - y)
+    })
+    return patchAround(flat, margin)
+  }
+
+  /** How many CSS pixels one table unit takes up where `mesh` is. */
+  private pixelsPerUnit(mesh: Mesh): number {
+    return this.layout.height / (2 * Math.tan((FOV * Math.PI) / 360) * this.view.camera.position.distanceTo(mesh.position))
   }
 
   /** Hands the cards of a finished bout to the discard pile or to whoever took them. */
@@ -524,6 +571,17 @@ export class TableScene {
     this.shade()
   }
 
+  /** Colours the front of a card, and lights it from within. */
+  private tint(key: Card, color: string | null, emissive: string): void {
+    const card = this.cards.get(key)
+    if (!card?.front) return
+    const { front } = card
+    const before = front.color.getHex() + front.emissive.getHex() * 2 ** 24
+    if (color) front.color.set(color)
+    front.emissive.set(emissive)
+    if (front.color.getHex() + front.emissive.getHex() * 2 ** 24 !== before) this.touchUp(card)
+  }
+
   /** Dims cards that can't be played and marks the attacks the chosen card can beat. */
   private shade(): void {
     const { game, options } = this
@@ -533,20 +591,15 @@ export class TableScene {
     const deciding = options.canTake || options.attacks.size > 0 || contributing
     for (const card of game.hand) {
       const playable = options.attacks.has(card) || options.defences.has(card) || options.bounces.has(card)
-      const front = this.cards.get(card)?.front
-      const color = !deciding || playable ? '#ffffff' : '#8d8d99'
-      if (front && front.color.getHexString() !== color.slice(1)) this.pictureStale = true
-      front?.color.set(color)
       // Your hand is outside the pool of lamplight, so it needs a little help to read as white.
-      front?.emissive.set(!deciding || playable ? '#2e2d2a' : '#08080a')
+      if (!deciding || playable) this.tint(card, '#ffffff', '#2e2d2a')
+      else this.tint(card, '#8d8d99', '#08080a')
     }
     for (const { attack, defence } of game.table) {
-      for (const card of [attack, defence]) if (card) this.cards.get(card)?.front?.emissive.set('#000000')
+      for (const card of [attack, defence]) if (card) this.tint(card, null, '#000000')
     }
     // The two may have come straight from your hand, where it could have been dimmed.
-    const trump = this.cards.get(game.trumpCard)?.front
-    trump?.color.set('#ffffff')
-    trump?.emissive.set('#000000')
+    this.tint(game.trumpCard, '#ffffff', '#000000')
     const pointed = this.selected ?? this.hovered
     const targets = (pointed && options.defences.get(pointed)) ?? []
     targets.forEach((target, i) => {
@@ -554,17 +607,24 @@ export class TableScene {
         const material = new MeshBasicMaterial({ toneMapped: false })
         this.scene.add((this.outlines[i] = new Mesh(outlineGeometry(), material)))
       }
-      ;(this.outlines[i]!.material as MeshBasicMaterial).color.set(this.setting.accent)
-      const { pos, quat, scale } = this.cards.get(target)!.to
       const o = this.outlines[i]!
+      if (o.visible) this.touchOutline(o)
+      ;(o.material as MeshBasicMaterial).color.set(this.setting.accent)
+      const { pos, quat, scale } = this.cards.get(target)!.to
       o.position.copy(pos).setY(0.006)
       o.quaternion.copy(quat)
       o.scale.setScalar(scale)
     })
     this.outlines.forEach((o, i) => {
-      if (o.visible || i < targets.length) this.pictureStale = true
+      if (o.visible || i < targets.length) this.touchOutline(o)
       o.visible = i < targets.length
     })
+  }
+
+  private touchOutline(outline: Mesh): void {
+    outline.updateMatrixWorld()
+    // The outline is a little larger than a card.
+    this.changed.push(this.patchOf(cornersOf(outline), 3 + 0.12 * this.pixelsPerUnit(outline)))
   }
 
   // --- Pointer --------------------------------------------------------------------------------
@@ -668,31 +728,32 @@ export class TableScene {
     this.viewTurned = false
     if (this.sways && !animating && !turned) this.view.swayClock += elapsed / 1000
     const { swayed } = this.view
-    const viewMoved = turned || this.pictureStale || swayed >= VISIBLE_STEP
+    // The sway can wait until cards have landed: redrawing everything is what makes them stutter.
+    const viewMoved = turned || this.pictureStale || (!animating && swayed >= VISIBLE_STEP)
 
     if (viewMoved) {
       if (turned || swayed > 0) this.glowStale = true
       this.view.move()
       for (const card of this.cards.values()) if (card.settled && card.to.inHand) this.pose(card, 1)
     }
-    const changed: Box2[] = []
     for (const [key, card] of active) {
       if (now < card.start) continue
-      const wasHeld = card.held
-      changed.push(...this.areasOf(card))
-      if (now < card.start + card.duration) this.pose(card, (now - card.start) / card.duration)
+      const t = (now - card.start) / card.duration
+      if (t < 1 && !this.wouldShow(card, t)) continue
+      this.touchUp(card)
+      if (t < 1) this.pose(card, t)
       else {
         this.pose(card, 1)
         card.settled = true
         if (card.leaving) this.drop(key)
       }
-      if (!(wasHeld && card.held)) this.shadowsStale = true
-      changed.push(...this.areasOf(card))
+      this.touchUp(card)
     }
     if (active.length > 0 || viewMoved) this.placeBodies()
 
-    if (viewMoved || this.pictureStale) this.paint(null)
-    else for (const area of joinAreas(changed)) this.paint(area)
+    if (viewMoved) this.paint(null)
+    else if (this.changed.length > 0) this.paint(this.changed)
+    this.changed = []
 
     if (animating || turned) this.wake()
     else if (this.sways) {
@@ -701,14 +762,17 @@ export class TableScene {
     }
   }
 
-  /** Draws the whole picture, or only what lies inside `area` (CSS pixels from the bottom left). */
-  private paint(area: Box2 | null): void {
+  /** Draws the whole picture, or only what lies inside `patches`. */
+  private paint(patches: Patch[] | null): void {
     // Bells on the fool's cap catch the light too.
     const glow = this.setting.glow || this.cap.visible
-    this.picture.paint(area, { shadows: this.shadowsStale, glow: !glow ? 'none' : this.glowStale ? 'fresh' : 'same' })
+    const shadows = this.shadowsStale ? 'all' : this.shadowsMoved.isEmpty() ? 'none' : this.shadowsMoved
+    const drawn = this.picture.paint(patches, { shadows, glow: !glow ? 'none' : this.glowStale ? 'fresh' : 'same' })
+    if (!drawn) return
     this.shadowsStale = this.pictureStale = false
+    this.shadowsMoved.makeEmpty()
     if (glow) this.glowStale = false
-    if (!area) this.onView()
+    if (!patches) this.onView()
   }
 
   /** Phones take the graphics card away from pages in the background. Everything on it is gone. */

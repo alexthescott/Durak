@@ -3,6 +3,8 @@ import { Color, MeshPhysicalMaterial, MeshStandardMaterial, Vector2 } from 'thre
 import type { Material, Object3D } from 'three'
 import type { ThemeId } from '../themes'
 import type { BackId } from './art'
+import { BULBOUS, COLUMN, PALACE } from './legs'
+import type { Legs } from './legs'
 import * as props from './props'
 import { blanketEdge } from './meadow'
 import { carpet, felt, gingham, grass, marble, normalMap, planks, smudges, weave } from './surfaces'
@@ -18,6 +20,8 @@ export interface Setting {
   rim?: { material: () => MeshStandardMaterial; radius: number; lift: number }
   /** Bands set into the top, each `inset` from the edge. */
   trim?: { material: () => MeshStandardMaterial; inset: number; width: number }[]
+  /** What it stands on. A blanket lies on the ground. */
+  legs?: Legs
   floor?: () => Material
   /** What meets the edge of the top, given its half width and half depth. */
   border?: (rx: number, rz: number) => Object3D
@@ -117,6 +121,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
       { material: () => print('#b9a566'), inset: 0.62, width: 0.045 },
       { material: () => print('#b9a566'), inset: 0.72, width: 0.015 },
     ],
+    legs: { shape: BULBOUS, material: wood([18, 58, 22], 3, 2, 0.7, 0.8, { size: 256 }), at: [0.8, 0.5] },
     floor: () => new MeshStandardMaterial({ color: '#0a1c11', roughness: 0.95, roughnessMap: smudges(9) }),
     background: '#06130b',
     lamp: { color: '#fff0d8', intensity: 171.6, angle: 0.52, softness: 1, at: LAMP_AT },
@@ -144,6 +149,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     top: wood([20, 48, 15], 7, 7, 0.85, 0.7),
     trim: [{ material: () => inlay('#b9823a'), inset: 0.62, width: 0.03 }],
     rim: { material: () => new MeshStandardMaterial({ color: '#c08a3a', metalness: 1, roughness: 0.42, roughnessMap: smudges(1) }), radius: 0.16, lift: -0.08 },
+    legs: { shape: COLUMN, material: () => new MeshStandardMaterial({ color: '#c08a3a', metalness: 1, roughness: 0.42, roughnessMap: smudges(1) }), at: [0.8, 0.5] },
     floor: wood([22, 30, 6], 7, 8, 0.2, 0.4, { size: 512, floor: true }),
     background: '#0c0607',
     lamp: { color: '#ffc27a', intensity: 197.6, angle: 0.5, softness: 1, at: LOW_GLARE },
@@ -199,6 +205,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     thickness: 0.35,
     top: wood([30, 46, 45], 6, 7, 0.35, 0.8),
     trim: [{ material: wood([18, 50, 20], 1, 1, 0.35, 0.8, { size: 256 }), inset: 0.45, width: 0.09 }],
+    legs: { shape: 'square', material: wood([30, 46, 45], 1, 1, 0.35, 0.8, { size: 256 }), at: [0.92, 0.9] },
     floor: wood([24, 38, 17], 8, 9, 0.2, 0.6, { size: 512, floor: true }),
     background: '#1f140d',
     lamp: { color: '#ffe6bd', intensity: 156.0, angle: 0.62, softness: 1, at: LOW_GLARE },
@@ -226,6 +233,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
       { material: () => inlay('#c8933c'), inset: 0.67, width: 0.015 },
     ],
     rim: { material: () => new MeshStandardMaterial({ color: '#dba545', metalness: 1, roughness: 0.36, roughnessMap: smudges(1) }), radius: 0.3, lift: 0 },
+    legs: { shape: PALACE, material: () => new MeshStandardMaterial({ color: '#dba545', metalness: 1, roughness: 0.36, roughnessMap: smudges(1) }), at: [0.8, 0.5] },
     floor: () => new MeshStandardMaterial({ map: CARPET(), roughness: 1 }),
     background: '#1a0509',
     lamp: { color: '#ffe0ae', intensity: 176.8, angle: 0.66, softness: 1, at: LOW_GLARE },

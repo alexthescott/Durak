@@ -28,7 +28,7 @@ await Promise.all(runs.map(async ([theme, phone]) => {
   failed ||= !ok
   const largest = Math.max(...worst.map((w) => w.max))
   console.log(`${theme}${phone ? ' on a phone' : ''}`.padEnd(20), ok ? 'same picture' : 'DIFFERENT', `(largest difference ${largest}/255)`)
-  for (const w of worst) if (w.visible) console.log(`  ${w.at} ms in: ${w.visible} pixels, within ${w.box}`)
+  for (const w of worst) if (w.visible) console.log(`  ${w.at}: ${w.visible} pixels, within ${w.box}`)
   await page.reload()
   await page.waitForSelector('body[ready]')
   const lost = await page.evaluate((theme) => window.bench.compareRestored(theme), theme)

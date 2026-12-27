@@ -3,7 +3,9 @@
  * Exposes `window.bench`; see run.mjs.
  */
 import '@fontsource-variable/podkova'
-import type { WebGLRenderer } from 'three'
+import { Mesh, MeshBasicMaterial } from 'three'
+import type { Color, Scene, WebGLRenderer } from 'three'
+import type { Card } from '../src/engine/cards'
 import type { GameView } from '../src/engine/view'
 import { optionsFor } from '../src/engine/view'
 import type { ThemeId } from '../src/themes'
@@ -30,6 +32,7 @@ const view: GameView = {
 
 type Internals = {
   picture: { renderer: WebGLRenderer }
+  scene: Scene
   draw(): void
   frame: number
   shadowsStale: boolean
@@ -131,8 +134,39 @@ const bench = {
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, out)
     return out
   },
-  /** At several points in a card's flight, compares what is on screen with a full redraw. */
-  compareParts(theme: ThemeId): { at: number; visible: number; max: number; box: number[] }[] {
+  /** Milliseconds for a whole frame with every surface in one plain colour: no light, no shadows, no texture. */
+  timeFlat(budget: number): number[] {
+    const swapped: [Mesh, Mesh['material']][] = []
+    this.inner.scene.traverseVisible((o) => {
+      if (!(o instanceof Mesh) || !o.material.color || o.material.transparent) return
+      swapped.push([o, o.material])
+      o.material = new MeshBasicMaterial({ color: o.material.color as Color, side: o.material.side })
+    })
+    const out = this.time(false, budget)
+    for (const [mesh, material] of swapped) mesh.material = material
+    return out
+  },
+  /** How many pixels end up different, added up over every frame of `play`. No renderer can shade fewer. */
+  countChanged(play: () => void): number {
+    const { finish, inner } = this
+    // Holds the camera still, so that only cards change anything.
+    ;(inner as unknown as { view: { sways: () => boolean } }).view.sways = () => false
+    this.frame(false)
+    let before = this.pixels()
+    let changed = 0
+    this.finish = () => {
+      const after = this.pixels()
+      for (let i = 0; i < after.length; i += 4) {
+        if (after[i] !== before[i] || after[i + 1] !== before[i + 1] || after[i + 2] !== before[i + 2]) changed++
+      }
+      before = after
+    }
+    play()
+    this.finish = finish
+    return changed
+  },
+  /** At several points after each kind of change, compares what is on screen with a full redraw. */
+  compareParts(theme: ThemeId): { at: string; visible: number; max: number; box: number[] }[] {
     this.start(theme)
     this.halt()
     const { inner } = this
@@ -145,35 +179,58 @@ const bench = {
       players: view.players.map((p) => (p.id === 'me' ? { ...p, cards: 6 } : p.id === 'c' ? { ...p, cards: 3 } : p)),
       table: [...view.table, { attack: 'Diamonds9', by: 'me' }, { attack: 'Hearts9', by: 'c' }],
     }
-    this.scene!.update(next, 'me', optionsFor(next, 'me'), null)
-    const out: { at: number; visible: number; max: number; box: number[] }[] = []
-    for (let t = 40; t <= 520; t += 40) {
-      clock += 40
-      inner.draw()
-      this.halt()
-      if (t % 120 !== 0) continue
-      const part = this.pixels()
-      // Same instant again, all of it. Nothing has moved, so only the method differs.
-      // (Undrawn sway is under a third of a pixel, but it is still a different view.)
-      const { view } = inner as unknown as { view: { swayClock: number; swayDrawn: number } }
-      view.swayClock = view.swayDrawn
-      Object.assign(inner, { shadowsStale: true, pictureStale: true })
-      inner.draw()
-      this.halt()
-      const whole = this.pixels()
-      let [visible, max] = [0, 0]
-      const box = [1e9, 1e9, 0, 0]
-      for (let i = 0; i < part.length; i++) {
-        const d = Math.abs(part[i]! - whole[i]!)
-        if (d > max) max = d
-        if (d > 4) {
-          visible++
-          const x = (i >> 2) % 960
-          const y = Math.floor((i >> 2) / 960)
-          box[0] = Math.min(box[0]!, x), box[1] = Math.min(box[1]!, y), box[2] = Math.max(box[2]!, x), box[3] = Math.max(box[3]!, y)
+    const defending: GameView = { ...next, defender: 'me', attacker: 'b', table: [{ attack: 'Diamonds5', by: 'b' }, { attack: 'Clubs9', by: 'c' }] }
+    const scene = this.scene!
+    /** Everything that can change without the view moving, one after the other. */
+    const steps: [string, () => void][] = [
+      ['played', () => scene.update(next, 'me', optionsFor(next, 'me'), null)],
+      ['attacked', () => scene.update(defending, 'me', optionsFor(defending, 'me'), null)],
+      ['pointed', () => scene.hover('Clubs13')],
+      ['chosen', () => scene.update(defending, 'me', optionsFor(defending, 'me'), 'Clubs13')],
+      ['swapped', () => {
+        const swapped: GameView = { ...defending, trumpCard: 'Hearts2', swap: { by: 'c', took: 'Hearts12' } }
+        scene.update(swapped, 'me', optionsFor(swapped, 'me'), null)
+      }],
+      ['beaten', () => {
+        const cards: Card[] = ['Diamonds5', 'Clubs9']
+        const beaten: GameView = {
+          ...defending, trumpCard: 'Hearts2', bout: 6, table: [], deck: 17, discard: 8, attacker: 'me', defender: 'c',
+          hand: [...defending.hand, 'Spades7'], last: { kind: 'beaten', defender: 'me', cards } as GameView['last'],
         }
+        scene.update(beaten, 'me', optionsFor(beaten, 'me'), null)
+      }],
+    ]
+    const out: { at: string; visible: number; max: number; box: number[] }[] = []
+    for (const [name, act] of steps) {
+      act()
+      for (let t = 40; t <= 1000; t += 40) {
+        clock += 40
+        inner.draw()
+        this.halt()
+        if (![120, 240, 400, 1000].includes(t)) continue
+        const part = this.pixels()
+        // Same instant again, all of it. Nothing has moved, so only the method differs.
+        // (Undrawn sway is under a third of a pixel, but it is still a different view.)
+        const { view } = inner as unknown as { view: { swayClock: number; swayDrawn: number } }
+        view.swayClock = view.swayDrawn
+        Object.assign(inner, { shadowsStale: true, pictureStale: true })
+        inner.draw()
+        this.halt()
+        const whole = this.pixels()
+        let [visible, max] = [0, 0]
+        const box = [1e9, 1e9, 0, 0]
+        for (let i = 0; i < part.length; i++) {
+          const d = Math.abs(part[i]! - whole[i]!)
+          if (d > max) max = d
+          if (d > 4) {
+            visible++
+            const x = (i >> 2) % 960
+            const y = Math.floor((i >> 2) / 960)
+            box[0] = Math.min(box[0]!, x), box[1] = Math.min(box[1]!, y), box[2] = Math.max(box[2]!, x), box[3] = Math.max(box[3]!, y)
+          }
+        }
+        out.push({ at: `${t} ms after ${name}`, visible, max, box })
       }
-      out.push({ at: t, visible, max, box })
     }
     return out
   },

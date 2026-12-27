@@ -1,9 +1,10 @@
 /** The table, what stands on and under it, and the light that falls on it. */
 import {
-  CatmullRomCurve3, Color, DirectionalLight, ExtrudeGeometry, FogExp2, HemisphereLight, Mesh, Path, PlaneGeometry, Shape,
+  Box3, CatmullRomCurve3, Color, DirectionalLight, ExtrudeGeometry, FogExp2, HemisphereLight, Mesh, Path, PlaneGeometry, Shape,
   ShapeGeometry, SpotLight, TubeGeometry, Vector3,
 } from 'three'
 import type { Group, MeshStandardMaterial, Object3D, Scene } from 'three'
+import { buildLegs } from './legs'
 import { mergeStill } from './models'
 import type { Setting } from './settings'
 
@@ -22,10 +23,15 @@ export function clearFurniture(furniture: Group): void {
   }
 }
 
-/** Builds a table reaching `rx` and `rz` from its middle. `closeUp` gives only an endless top. */
-export function buildFurniture(setting: Setting, rx: number, rz: number, portrait: boolean, closeUp: boolean): Object3D[] {
+/**
+ * Builds a table reaching `rx` and `rz` from its middle. `closeUp` gives only an endless top. Also
+ * says how much room everything standing on it takes up.
+ */
+export function buildFurniture(
+  setting: Setting, rx: number, rz: number, portrait: boolean, closeUp: boolean,
+): { objects: Object3D[]; standing: Box3[] } {
   const out: Object3D[] = []
-  const { shape, thickness, height, top, rim, trim = [], floor, border, props } = setting
+  const { shape, thickness, height, top, rim, trim = [], legs, floor, border, props } = setting
   /** The outline of the top, or of something laid `inset` from its edge. */
   const trace = <T extends Path>(path: T, inset = 0): T => {
     const [x, z] = [rx - inset, rz - inset]
@@ -50,7 +56,7 @@ export function buildFurniture(setting: Setting, rx: number, rz: number, portrai
   // Everything is drawn front to back, so nothing is shaded only to be covered up.
   surface.renderOrder = 3
   out.push(surface)
-  if (closeUp) return out
+  if (closeUp) return { objects: out, standing: [] }
 
   for (const { material, inset, width } of trim) {
     const band = trace(new Shape(), inset)
@@ -75,6 +81,7 @@ export function buildFurniture(setting: Setting, rx: number, rz: number, portrai
     tube.renderOrder = 2
     out.push(tube)
   }
+  if (legs) out.push(...mergeStill(buildLegs(legs, rx, rz, thickness, height)))
   if (floor) {
     const side = 90
     const plane = new PlaneGeometry(side, side).rotateX(-Math.PI / 2)
@@ -87,10 +94,10 @@ export function buildFurniture(setting: Setting, rx: number, rz: number, portrai
     out.push(ground)
   }
   // A phone held upright has no table to spare.
-  if (!portrait) {
-    out.push(...mergeStill(props()))
-  }
-  return out
+  const things = portrait ? [] : props()
+  const standing = things.map((thing) => new Box3().setFromObject(thing))
+  out.push(...mergeStill(things))
+  return { objects: out, standing }
 }
 
 export class Lights {
@@ -112,6 +119,13 @@ export class Lights {
     // From across the table, to pick out far edges.
     rimLight.position.set(3, 5, -9)
     scene.add(lamp, lamp.target, fill, rimLight, sky)
+  }
+
+  /** How far the soft edge of a shadow can spread on the table, in table units. */
+  get softEdge(): number {
+    const { angle, position, shadow } = this.lamp
+    // The renderer samples this many texels around each point, and one more where it blends them.
+    return ((shadow.radius + 2) * 2 * Math.tan(angle) * position.length() * 1.2) / shadow.mapSize.x
   }
 
   apply(setting: Setting): void {

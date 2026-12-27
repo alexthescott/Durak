@@ -76,13 +76,13 @@ Browsers find each other through three free public MQTT brokers (EMQX, HiveMQ an
 
 Handing the room over sends the whole game, every hand included, to the next host's browser. That happens in two steps, so there are never two hosts: the guest first confirms they are there, and only then does the old host let go for good. The old host also leaves a sealed note for each of the other guests saying who hosts now. Someone who was offline at the time gets theirs when they are back, and can trust it, because only the old host could have sealed it.
 
-The table is drawn with Three.js: physically based materials, one soft-shadowed lamp, and a touch of bloom on desktop. Shading pixels is almost all of the cost, so it draws nothing while nothing visibly changes, and only the area around a card while one is moving. `npm run bench:check` confirms that gives the same picture as redrawing everything.
+The table is drawn with Three.js: physically based materials, one soft-shadowed lamp, and a touch of bloom on desktop. Shading pixels is almost all of the cost, so it draws nothing while nothing visibly changes, and only the outlines of a card and its shadow while one is moving. `npm run bench:check` confirms that gives the same picture as redrawing everything. `npm run bench:floor` works out the least it could cost without changing the picture.
 
 | Path | What is there |
 | --- | --- |
 | `src/engine` | Rules, per-player views and the computer player. No network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
-| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table and `picture.ts` draws it. `settings.ts` defines the themes. |
+| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the themes. |
 | `bench` | Times the renderer, and checks its shortcuts don't change the picture. |
 | `test`, `e2e` | Unit tests, a full game between three real browsers, a careless player, and every screen at many sizes. |
 
@@ -96,6 +96,7 @@ npm run test:e2e    # needs Chromium: npx playwright install chromium
 npm run test:messy  # pastes, clicks and rotates like a careless player; needs Chromium too
 npm run test:sizes  # opens every screen at many window sizes, and checks that nothing is cut off or covered
 npm run bench       # times the renderer on a fixed position
+npm run bench:floor # the least that drawing could cost with the same picture
 npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card
 npm run build       # static site in dist/
 ```
