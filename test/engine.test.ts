@@ -140,15 +140,15 @@ describe('a bout', () => {
     expect(() => play(g3, 'c', attack('Diamonds5', 1))).toThrow('round just ended')
   })
 
-  it('draws attacker first, then counterclockwise, defender last', () => {
+  it('draws attacker first, then clockwise, with the defender in turn', () => {
     const g = setup(
       [['Clubs5', 'Spades9'], ['Clubs9', 'Clubs10'], ['Diamonds2', 'Diamonds3', 'Diamonds4', 'Diamonds6', 'Diamonds7']],
       ['Hearts2', 'Spades2', 'Spades4', 'Spades5', 'Spades6', 'Spades7', 'Spades8'],
     )
     const g2 = run(g, ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')], ['a', done], ['c', done])
     expect(hand(g2, 'a')).toEqual(expect.arrayContaining(['Spades8', 'Spades7', 'Spades6', 'Spades5', 'Spades4']))
-    expect(hand(g2, 'c')).toContain('Spades2')
-    expect(hand(g2, 'b')).toEqual(['Clubs10', 'Hearts2'])
+    expect(hand(g2, 'b').sort()).toEqual(['Clubs10', 'Hearts2', 'Spades2'])
+    expect(hand(g2, 'c')).toHaveLength(5)
   })
 })
 
@@ -452,14 +452,20 @@ describe('bouncing', () => {
     expect(run(g, ['c', take()]).attacker).toBe('a')
   })
 
-  it('draws the bouncer first and the new defender last', () => {
-    const g = run(four(), ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')])
-    g.deck = ['Hearts2', 'Clubs14', 'Clubs13', 'Clubs12', 'Clubs11']
-    g.players[0]!.hand = []
-    const g2 = run(g, ['a', take()])
-    expect(hand(g2, 'b')).toEqual(expect.arrayContaining(['Clubs11', 'Clubs12', 'Clubs13']))
-    expect(hand(g2, 'd')).toEqual(expect.arrayContaining(['Clubs14', 'Hearts2']))
-    expect(hand(g2, 'a').sort()).toEqual(['Clubs5', 'Diamonds5'])
+  it('still draws whoever opened the attack first, then clockwise', () => {
+    const deck: Card[] = ['Hearts2', 'Clubs14', 'Clubs13', 'Clubs12', 'Clubs11', 'Clubs10', 'Clubs9']
+    const from = (g: Game) => Object.fromEntries(g.players.map((p) => [p.id, deck.filter((c) => p.hand.includes(c)).length]))
+
+    const onward = run({ ...four(), deck }, ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'c')], ['c', take()])
+    expect(onward.last!.opener).toBe('a')
+    expect(from(onward)).toEqual({ a: 3, b: 3, c: 0, d: 1 })
+
+    // Bounced back to the opener, who beats it: they defended, but they still draw first.
+    const g = run({ ...four(), deck }, ['a', attack('Clubs5')], ['b', bounce('Diamonds5', 'a')])
+    g.players[0]!.hand = ['Clubs6', 'Diamonds6', 'Spades3']
+    const back = run(g, ['a', defend('Clubs6', 'Clubs5')], ['a', defend('Diamonds6', 'Diamonds5')], ['b', done], ['c', done], ['d', done])
+    expect(back.last).toMatchObject({ kind: 'beaten', defender: 'a', opener: 'a' })
+    expect(from(back)).toEqual({ a: 5, b: 2, c: 0, d: 0 })
   })
 
   it('is used by the computer to save a trump or avoid taking', () => {

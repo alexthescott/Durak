@@ -520,7 +520,7 @@ export class TableScene {
   /** Works out where every card should be and sends each one there. */
   private place(instantly: boolean, dealing: boolean, newBout: boolean): void {
     const game = this.game!
-    const want = new Map<string, { face: Card | null; spot: Spot; origin?: Spot }>()
+    const want = new Map<string, { face: Card | null; spot: Spot; origin?: Spot; seat?: string }>()
     const deckTop = this.layout.deckSpot(Math.max(0, game.deck - 1))
 
     for (let i = 0; i < game.deck - 1; i++) want.set(`deck:${i}`, { face: null, spot: this.layout.deckSpot(i) })
@@ -540,19 +540,25 @@ export class TableScene {
     for (let slot = 0; slot < MAX_FAN; slot++) {
       for (const p of game.players) {
         if (p.id === this.me || slot >= p.cards) continue
-        want.set(`seat:${p.id}:${slot}`, { face: null, spot: this.layout.seatSpot(p.id, slot, p.cards), origin: deckTop })
+        want.set(`seat:${p.id}:${slot}`, { face: null, spot: this.layout.seatSpot(p.id, slot, p.cards), origin: deckTop, seat: p.id })
       }
     }
     // Once it's over the result covers your hand, so any leftover cards are put away.
     const held = game.over ? [] : game.hand
     const hand = this.hand(held)
     this.handSlots = hand.slots
-    held.forEach((card, i) => want.set(card, { face: card, spot: hand.spots[i]!, origin: deckTop }))
+    held.forEach((card, i) => want.set(card, { face: card, spot: hand.spots[i]!, origin: deckTop, seat: this.me }))
 
     for (const [key, card] of this.cards) if (!want.has(key) && !card.leaving) this.drop(key)
 
-    let drawn = 0
     const dealOrder = [...want.keys()].filter((k) => !this.cards.has(k) && want.get(k)!.origin === deckTop)
+    if (!dealing) {
+      // Between rounds each player draws all they need before the next one, in the order of the rules.
+      const seats = game.players.map((p) => p.id)
+      const first = Math.max(0, seats.indexOf(game.last?.opener ?? ''))
+      const turn = (key: string) => (seats.indexOf(want.get(key)!.seat!) - first + seats.length) % seats.length
+      dealOrder.sort((a, b) => turn(a) - turn(b))
+    }
     const step = dealing ? Math.min(60, 1500 / Math.max(1, dealOrder.length)) : 80
     for (const [key, { face, spot, origin }] of want) {
       const existing = this.cards.get(key)
@@ -564,7 +570,7 @@ export class TableScene {
       } else {
         const card = this.put(key, face, origin!)
         const isDraw = origin === deckTop
-        this.send(card, spot, isDraw ? (newBout ? 320 : 150) + drawn++ * step : 0, isDraw ? 480 : 420)
+        this.send(card, spot, isDraw ? (newBout ? 320 : 150) + dealOrder.indexOf(key) * step : 0, isDraw ? 480 : 420)
       }
     }
     this.shade()

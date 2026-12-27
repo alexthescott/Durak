@@ -35,6 +35,8 @@ export interface TablePair {
 export interface BoutResult {
   kind: 'beaten' | 'taken'
   defender: string
+  /** Who played the first card, even if the attack was bounced after that. They drew first. */
+  opener: string
   cards: Card[]
   /** Players who would have attacked next, but were passed over for bouncing in this bout. */
   skipped?: string[]
@@ -311,13 +313,14 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   const bouncers = new Set(game.table.filter((p) => p.bouncedTo).map((p) => p.by))
   if (kind === 'taken') defender.hand.push(...cards)
   else game.discard.push(...cards)
-  game.last = { kind, defender: defender.id, cards }
+  const opener = game.table[0]!.by
+  game.last = { kind, defender: defender.id, opener, cards }
   game.table = []
   delete game.taking
   game.bout++
   reopen(game)
   const undrawn = game.deck.length
-  drawUp(game)
+  drawUp(game, opener)
   game.takes = kind === 'taken' && game.deck.length === undrawn ? (game.takes ?? 0) + 1 : 0
 
   const trump = trumpOf(game)
@@ -349,13 +352,10 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   game.defender = nextWithCards(game, game.attacker)
 }
 
-/** Attacker draws first, then counterclockwise. The defender is always last, even after a bounce to the right. */
-function drawUp(game: Game): void {
-  const n = game.players.length
-  const start = game.players.findIndex((p) => p.id === game.attacker)
-  const order = game.players.map((_, i) => game.players[(start - i + n) % n]!)
-  const isDefender = (p: Player) => Number(p.id === game.defender)
-  for (const p of order.sort((a, b) => isDefender(a) - isDefender(b))) {
+/** Whoever opened the attack draws first, however often it was bounced, then everyone else clockwise. */
+function drawUp(game: Game, opener: string): void {
+  const start = game.players.findIndex((p) => p.id === opener)
+  for (const p of [...game.players.slice(start), ...game.players.slice(0, start)]) {
     while (p.hand.length < HAND_SIZE && game.deck.length > 0) p.hand.push(game.deck.pop()!)
   }
 }

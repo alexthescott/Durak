@@ -831,7 +831,7 @@ function showRules(): void {
     rule('Bounce', 'If you haven’t beaten anything yet, you can add a card of the same rank to push the whole attack to the player on your left or right. They need enough cards to answer all of it, and they can bounce it on again. It counts as your attack, so if you would attack next, you are skipped. That only applies to the very next attack. Beating an attack that was bounced to the right doesn’t earn you the next one: the turn carries on to your left.'),
     rule('End of the round', 'Beat everything and the cards are out of the game, and you attack next. If you can’t or won’t, take every card on the table and miss your turn to attack. When you take, the others get three seconds to add another card of a rank on the table, unless they have all said they are done. If someone does, the countdown stops and you choose again: defend after all, or take.'),
     rule('Power up', 'If you hold the two of trumps, you can swap it for the face-up trump card under the deck. You can do this at any time, even when it isn’t your turn, until that card is drawn.'),
-    rule('Drawing', 'Everyone then draws back up to six, attacker first and defender last. If the attack was bounced, the last to bounce it counts as the attacker. Once the deck is gone, play on until one player is left.'),
+    rule('Drawing', 'Everyone then draws back up to six. Whoever opened the attack draws first, even if it was bounced, and the rest follow clockwise. Once the deck is gone, play on until one player is left.'),
   )
 }
 

@@ -63,7 +63,7 @@ If the defender is able to defend every card they are attacked with, the table i
 
 Giving up quickly is not a way to avoid extra cards. When a defender takes, a 3 second countdown starts for the whole table, and anyone who can still contribute may add another card. That stops the countdown, and the defender decides again: they can try to defend after all, or take, which starts a new countdown. A card played right as the countdown ends still counts: a tie goes to the attacker. The usual limit applies, so the defender never faces more cards than they hold. The countdown is cut short once everyone has said they are done adding or the limit is reached. While it runs and no card is added, the defender cannot change their mind.
 
-Each player must have at least 6 cards at the end of an attack. The attacker picks up cards from the deck first, continuing counterclockwise until every player has enough cards, with the defender last. If the attack was bounced, the last player to bounce it counts as the attacker.
+Each player must have at least 6 cards at the end of an attack. The player who opened the attack picks up cards from the deck first, even if the attack was bounced after that. It then continues clockwise until every player has enough cards. The defender picks up when their turn comes, like everyone else.
 
 ### End Game
 Once all of the cards from the deck are gone, players continue battling untile a single player remains. The final player remaining after the last defence is the durak, or 'fool'. This is to say that every player wins excluding one luckly loser 😁
