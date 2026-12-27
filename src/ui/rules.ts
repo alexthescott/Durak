@@ -338,7 +338,7 @@ export const PAGES: Page[] = [
     id: 'pair', chapter: BOUNCING, title: 'With two players',
     text: [
       'When only two players hold cards, there is no left or right. A bounce goes to the other player, and beating it earns the next attack as usual.',
-      'Anna attacks with the {Diamonds10} and you bounce it with the {Clubs10}. She beats both, so she attacks again. If she took them instead, she would still attack: it would be your turn, but you bounced, so you are skipped.',
+      'Anna attacks with the {Diamonds10} and you bounce it with the {Clubs10}. She beats both, so she attacks again. If she took them instead, you would attack next, even though you bounced: having to take the cards is the greater penalty.',
     ],
     start: () => position('anna', 'Hearts2', 0, [
       ['Diamonds3', 'Spades8', 'Clubs10'], ['Spades4', 'Diamonds10', 'Diamonds12', 'Clubs13'], [], [],
@@ -399,7 +399,7 @@ export const PAGES: Page[] = [
       'Everyone else can add ranks that are on the table, up to as many cards as the defender holds.',
       'All beaten? Discard them, and the defender attacks next, unless it was bounced to the right.',
       'Taken? The defender misses a turn, and the player on their left attacks.',
-      'If the next to attack bounced this round, skip them.',
+      'If the next to attack bounced this round, skip them, unless only two are playing.',
       'Draw up to six: whoever opened the attack first, then to the left.',
       'When the deck is gone, get out. The last one holding cards is the durak.',
     ],
