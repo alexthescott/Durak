@@ -24,7 +24,9 @@ const browser = await chromium.launch({
 })
 const url = `http://localhost:${PORT}/`
 
+// The first two are an iPhone with the game on its home screen, where the clock and the bar at the bottom lie over it.
 const SIZES = [
+  [393, 852, { top: 59, bottom: 34 }], [852, 393, { left: 59, right: 59, bottom: 21 }],
   [390, 844], [844, 390], [360, 640], [640, 360], [320, 568], [568, 320], [280, 653], [653, 280],
   [320, 460], [360, 539], [400, 540], [450, 500], [539, 500], [540, 501], [600, 667], [768, 1024], [1024, 768], [1280, 720],
 ]
@@ -35,6 +37,8 @@ const errors = []
 function inspect() {
   const out = []
   const [W, H] = [innerWidth, innerHeight]
+  const padding = getComputedStyle(document.querySelector('#app'))
+  const [first, last] = [parseFloat(padding.paddingTop), H - parseFloat(padding.paddingBottom)]
   const name = (el) => `${el.className || el.id || el.tagName} "${el.innerText.replace(/\n/g, ' ').slice(0, 40)}"`
   // The list of tables or cards can be open over the menu.
   const modal = [...document.querySelectorAll('dialog[open]')].at(-1)
@@ -51,7 +55,7 @@ function inspect() {
       el.scrollIntoView({ block: 'center' })
     }
     const b = el.getBoundingClientRect()
-    if (b.left < -1 || b.top < -1 || b.right > W + 1 || b.bottom > H + 1) out.push(`${name(el)} is cut off`)
+    if (b.left < -1 || b.top < first - 1 || b.right > W + 1 || b.bottom > last + 1) out.push(`${name(el)} is cut off`)
     else if (el.matches('button, input') && !el.disabled) {
       const top = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)
       if (!el.contains(top)) out.push(`${name(el)} is covered by ${name(top)}`)
@@ -83,11 +87,14 @@ async function person() {
 }
 
 async function everySize(page, screen, sizes = SIZES) {
-  for (const [width, height] of sizes) {
+  const phone = await page.context().newCDPSession(page)
+  for (const [width, height, insets = {}] of sizes) {
+    await phone.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0, left: 0, right: 0, ...insets } })
     await page.setViewportSize({ width, height })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))))
     for (const p of await page.evaluate(inspect)) problems.push(`${screen}, ${width} by ${height}: ${p}`)
   }
+  await phone.detach()
   log(screen)
 }
 
@@ -166,10 +173,10 @@ try {
       await page.click('#rules')
       for (const [i, id] of ['attack', 'onward'].entries()) {
         await open(id)
-        await everySize(page, `lesson, ${id}`, SIZES.filter((_, n) => n % 2 === i))
+        await everySize(page, `lesson, ${id}`, SIZES.filter((_, n) => n < 2 || n % 2 === i))
       }
       await page.click('#lesson-list')
-      await everySize(page, 'list of rules', SIZES.slice(4, 8))
+      await everySize(page, 'list of rules', [...SIZES.slice(0, 2), ...SIZES.slice(6, 10)])
       await page.click('#rule-attack')
       // The card that is raised can be played instead of pressing Next: the third of six.
       await page.setViewportSize({ width: 1280, height: 720 })
@@ -189,15 +196,15 @@ try {
       await page.click('#menu')
       await page.click('#rules')
       await page.waitForSelector('.lesson >> text=It is your move')
-      await everySize(page, 'lesson during a game', SIZES.slice(0, 4))
+      await everySize(page, 'lesson during a game', SIZES.slice(0, 6))
       await page.click('#lesson-leave')
       await page.waitForSelector('#take')
       assert.equal(await page.locator('#app.teaching, .lesson').count(), 0)
-      await everySize(page, 'back in the game', SIZES.slice(0, 2))
+      await everySize(page, 'back in the game', SIZES.slice(0, 4))
     },
     async (page) => {
       await page.goto(url)
-      await everySize(page, 'front page', SIZES.filter((_, i) => i % 2))
+      await everySize(page, 'front page', SIZES.filter((_, i) => i < 2 || i % 2))
       await page.goto('about:blank')
       await page.goto(`${url}#ABC234`)
       await page.waitForSelector('text=You have a seat waiting')
@@ -213,7 +220,7 @@ try {
       // Someone who lost their connection has a button in their tag.
       await arrange(page, code, ({ members }) => Object.assign(members[3], { bot: false, pub: members[3].id }))
       await page.waitForSelector('[id^=cover]')
-      await everySize(page, 'someone offline', SIZES.filter((_, i) => i % 2 === 0))
+      await everySize(page, 'someone offline', SIZES.filter((_, i) => i < 2 || i % 2 === 0))
     },
     async (page) => {
       const code = await host(page)

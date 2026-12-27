@@ -290,8 +290,10 @@ export class TableScene {
   }
 
   private resize(): void {
-    const box = this.canvas.parentElement!.getBoundingClientRect()
-    this.layout.resize(box.width, box.height)
+    const parent = this.canvas.parentElement!
+    const box = parent.getBoundingClientRect()
+    const { paddingTop, paddingBottom } = getComputedStyle(parent)
+    this.layout.resize(box.width, box.height, parseFloat(paddingTop), parseFloat(paddingBottom))
     const { width, height } = this.layout
     this.picture.resize(width, height)
     this.glowStale = true

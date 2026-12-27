@@ -12,16 +12,19 @@ const KEEP_FOR = 2 * 24 * 60 * 60 * 1000
 const hostKey = (code: string) => `durak:host:${code}`
 const guestKey = (code: string) => `durak:guest:${code}`
 const tabKey = (code: string) => `durak:tab:${code}`
+const LAST_ROOM = 'durak:last'
+/** An evening of cards. After that, opening the app starts on the front page. */
+const COME_BACK_FOR = 12 * 60 * 60 * 1000
 
 interface Stored<T> {
   at: number
   value: T
 }
 
-function read<T>(key: string): T | null {
+function read<T>(key: string, within = Infinity): T | null {
   try {
-    const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as Stored<T>).value : null
+    const { at, value } = JSON.parse(localStorage.getItem(key) ?? 'null') as Stored<T>
+    return Date.now() - at < within ? value : null
   } catch {
     return null
   }
@@ -78,9 +81,33 @@ function tryLock(name: string): Promise<boolean> {
   })
 }
 
+/** True when the game was opened from the home screen, rather than in a browser. */
+const isApp = (): boolean =>
+  matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
+
+/** Remembers who this tab is in a room, for when it is reloaded. */
+function sitDown(code: string, who: string): void {
+  sessionStorage.setItem(tabKey(code), who)
+  if (isApp()) write(LAST_ROOM, code)
+}
+
+/**
+ * The room the app was in when the phone closed it, which phones do to apps in the background. The
+ * app then starts afresh, with neither the address nor the memory that a reloaded tab still has.
+ */
+export async function lastRoom(): Promise<string> {
+  if (!isApp()) return ''
+  const code = read<string>(LAST_ROOM, COME_BACK_FOR)
+  if (!code) return ''
+  const seats = [...(read(hostKey(code)) ? [hostKey(code)] : []), ...seatsIn(code).map((s) => `durak:seat:${s.id}`)]
+  // On a computer the app can have a second window, which shouldn't sit down in the room of the first.
+  const { held = [] } = await navigator.locks.query()
+  return seats.length > 0 && !held.some((l) => seats.includes(l.name!)) ? code : ''
+}
+
 async function openHost(saved: SavedRoom, relay?: Relay): Promise<HostRoom> {
   const { code } = saved
-  sessionStorage.setItem(tabKey(code), 'host')
+  sitDown(code, 'host')
   const [secret, identity] = await Promise.all([roomSecret(code), loadIdentity(saved.identity)])
   const host: HostRoom = new HostRoom(saved, secret, identity, relay ?? new MqttRelay(), (room) => {
     write(hostKey(code), room)
@@ -129,7 +156,7 @@ export async function joinRoom(
     await claim(`durak:seat:${saved.id}`, false)
     write(guestKey(code), [...known, saved])
   }
-  sessionStorage.setItem(tabKey(code), saved.id)
+  sitDown(code, saved.id)
   const [secret, identity] = await Promise.all([roomSecret(code), loadIdentity(saved)])
   const relay = new MqttRelay()
   const guest = new GuestRoom(code, name, secret, identity, relay)
@@ -147,6 +174,7 @@ export async function joinRoom(
 
 export function forgetSeat(code: string): void {
   sessionStorage.removeItem(tabKey(code))
+  if (isApp()) write(LAST_ROOM, null)
 }
 
 /**

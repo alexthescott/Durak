@@ -78,14 +78,17 @@ function place(): void {
   const b = button.getBoundingClientRect()
   const [width, height] = [document.documentElement.clientWidth, document.documentElement.clientHeight]
   box.style.maxHeight = ''
+  // Clear of the clock and the bar at the bottom, on phones that show the game on the whole screen.
+  const { paddingTop, paddingBottom } = getComputedStyle(document.getElementById('app')!)
+  const [first, last] = [EDGE + parseFloat(paddingTop), height - EDGE - parseFloat(paddingBottom)]
   const { offsetWidth: w, offsetHeight: full } = box
-  const [below, above] = [height - b.bottom - GAP - EDGE, b.top - GAP - EDGE]
+  const [below, above] = [last - b.bottom - GAP, b.top - GAP - first]
   const top = full <= below || (full > above && below >= above) ? b.bottom + GAP : b.top - GAP - full
   box.style.left = `${Math.max(EDGE, Math.min(b.left, width - w - EDGE))}px`
   // With too little room on either side it covers the button, like the lists phones have. The button may
   // even be scrolled out of sight, after turning a phone.
-  box.style.top = `${Math.max(EDGE, Math.min(top, height - full - EDGE))}px`
-  box.style.maxHeight = `${height - 2 * EDGE}px`
+  box.style.top = `${Math.max(first, Math.min(top, last - full))}px`
+  box.style.maxHeight = `${last - first}px`
 }
 
 /** Closes the list if its button has gone. */
