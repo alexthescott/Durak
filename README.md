@@ -24,6 +24,8 @@ Computer players get a name at random from a list of a thousand, and come in fou
 
 The table, the cards and the level are fixed once a game starts, and can be changed again when it is over. The speed can be changed from the menu at any time.
 
+New to the game? **How to play**, on the front page and in the menu, teaches every rule at the table, one page at a time, with the cards playing along. It ends with what you need to play with a pack of your own.
+
 Click a card to play it. Drag the table to look around. Your seat survives a reload. The menu has two switches just for you: a sound when it is your turn, and passing by itself when you have nothing to add. Passing by itself is on to begin with.
 
 Phones work upright or on their side. The whole game can also be played with a keyboard or a screen reader.
@@ -94,7 +96,7 @@ The table is drawn with Three.js: physically based materials, one soft-shadowed 
 | --- | --- |
 | `src/engine` | Rules, per-player views and the computer player. No network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
-| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards. |
+| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
 | `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the tables, and draws the icons. |
 | `test`, `e2e` | Unit tests, a full game between three real browsers, a careless player, every screen at many sizes, and playing from the home screen. |
 

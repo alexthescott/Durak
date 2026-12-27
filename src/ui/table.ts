@@ -229,7 +229,16 @@ export class TableScene {
     this.redraw()
   }
 
-  update(game: GameView, me: string, options: Options, selected: Card | null): void {
+  /** Takes everything off the table, to go to or from the lesson or between its positions. */
+  reset(bare: boolean): void {
+    this.clear()
+    if (bare === this.layout.bare) return
+    this.layout.bare = bare
+    this.resize()
+  }
+
+  /** `deal` says whether a new game may begin with the cards being dealt. */
+  update(game: GameView, me: string, options: Options, selected: Card | null, deal = true): void {
     const before = this.game
     const fresh = !before || game.bout < before.bout || (before.over !== undefined && !game.over)
     if (fresh) this.clear()
@@ -241,7 +250,7 @@ export class TableScene {
     this.selected = selected
     if (this.hovered && !game.hand.includes(this.hovered)) this.hovered = null
 
-    const dealing = fresh && game.bout === 1 && game.table.length === 0 && !game.over
+    const dealing = deal && fresh && game.bout === 1 && game.table.length === 0 && !game.over
     if (before && !fresh && game.bout > before.bout) this.sweep(game, before)
     if (before && !fresh && game.trumpCard !== before.trumpCard) this.handTrump(game, before)
     this.place(fresh && !dealing, dealing, before !== null && !fresh && game.bout > before.bout)

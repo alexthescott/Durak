@@ -55,6 +55,8 @@ export class Layout {
   low = false
   /** The buttons don't fit beside the line of text, so they get a row of their own below it. */
   narrow = false
+  /** The lesson has its text and buttons beside the picture, so the table can have the room of the controls. */
+  bare = false
   /** Everyone at the table, clockwise. You come first. */
   private seats: string[] = []
 
@@ -69,7 +71,7 @@ export class Layout {
     // Nearly square windows are too short for six people around an upright table.
     this.portrait = this.width / this.height < 0.8
     // The style sheet makes the same distinction, to move the buttons beside your hand.
-    this.low = this.height <= 500 && this.width >= 540
+    this.low = !this.bare && this.height <= 500 && this.width >= 540
     this.narrow = !this.low && this.width < 760
   }
 
@@ -184,6 +186,7 @@ export class Layout {
   tableRoom(): { top: number; bottom: number } {
     // On its side, the buttons at the top are in the corners, clear of the table.
     const floor = this.height - this.bottom - this.handHeight()
+    if (this.bare) return { top: this.top + 48, bottom: floor - 48 }
     if (this.low) return { top: this.top + 30, bottom: floor - 22 }
     // Phones need two lines for the text above the buttons.
     const controls = !this.narrow ? 92 : this.width <= 380 ? 152 : 136
@@ -193,6 +196,7 @@ export class Layout {
   /** Height of a card in your hand, in CSS pixels. */
   handHeight(): number {
     if (this.low) return Math.max(84, this.height * 0.27)
+    if (this.bare) return Math.max(84, Math.min(this.height * 0.235, 170))
     return Math.max(112, Math.min(this.height * 0.235, this.portrait ? 150 : 230))
   }
 
