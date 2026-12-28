@@ -25,9 +25,9 @@ export const setPref = (pref: Pref, on: boolean): void => localStorage.setItem(P
 /** Phones have a share sheet people know. On computers, copying the link is quicker. */
 export const canShare = (): boolean => 'share' in navigator && matchMedia('(pointer: coarse)').matches
 
-export async function share(url: string): Promise<void> {
+export async function share(text: string, url: string): Promise<void> {
   try {
-    await navigator.share({ title: 'Durak', text: 'Come and play Durak', url })
+    await navigator.share({ title: text, text, url })
   } catch (err) {
     // Closing the sheet without choosing anyone is fine.
     if (!(err instanceof DOMException && err.name === 'AbortError')) throw err

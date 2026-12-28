@@ -88,7 +88,14 @@ try {
   assert.match(code, /^[2-9A-Z]{6}$/)
   assert.equal(await alex.locator('#start').isDisabled(), true)
 
-  await sam.goto(`${url}#${code}`)
+  assert.equal(alex.url(), `${url}invite/classic/#${code}`)
+  for (const theme of ['classic', 'bar', 'picnic', 'dining', 'mansion']) {
+    const invite = await (await fetch(`${url}invite/${theme}/`)).text()
+    assert.match(invite, /og:title" content="You're invited to play Durak"/)
+    assert.ok(invite.includes(`/Durak/invite/${theme}/picture.jpg"`), `the invite to ${theme} shows another table`)
+    assert.match((await fetch(`${url}invite/${theme}/picture.jpg`)).headers.get('content-type'), /jpeg/)
+  }
+  await sam.goto(alex.url())
   await sam.fill('#name', 'Sam')
   await sam.click('text=Join the game')
   await kim.goto(url)
@@ -106,6 +113,10 @@ try {
   for (const p of [sam, kim]) {
     await p.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#ffe07a')
   }
+  for (const p of [alex, sam, kim]) {
+    assert.equal(p.url(), `${url}invite/picnic/#${code}`)
+    assert.equal(await p.evaluate(() => document.querySelector('link[rel=manifest]').href), `${url}manifest.webmanifest`)
+  }
   log('the host set the table and the guests see it')
 
   // Someone joining redraws the lobby, which mustn't disturb a list the host has open.
@@ -114,6 +125,7 @@ try {
   // Not the bar or the mansion: without a graphics card, their glow takes four browsers most of the time limit.
   await alex.keyboard.press('Home')
   const lee = await person('Lee')
+  // As links to a room used to look.
   await lee.goto(`${url}#${code}`)
   await lee.fill('#name', 'Lee')
   await lee.click('text=Join the game')
@@ -279,6 +291,7 @@ try {
   await kim.click('#menu')
   await kim.click('#leave')
   await kim.waitForSelector('.home')
+  assert.equal(kim.url(), url)
   await alex.waitForFunction(() => document.querySelector('#labels').textContent.includes('Kim'))
 
   const theirs = await cardsOf(alex)

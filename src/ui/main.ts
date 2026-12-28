@@ -88,7 +88,14 @@ const codeInUrl = (): string => {
   const code = cleanCode(location.hash.slice(1).replace(/%[0-9a-f]{0,2}/gi, ''))
   return isCode(code) ? code : ''
 }
-const inviteLink = (code: string): string => `${location.origin}${location.pathname}#${code}`
+/** Where the game is. Invites have addresses of their own below it, one for each table, so chat apps can show the right picture. */
+const HOME = location.pathname.replace(/(invite\/\w+\/)?(index\.html)?$/, '')
+const invitePath = (code: string): string => `${HOME}${room?.view ? `invite/${room.view.theme}/` : ''}#${code}`
+const inviteLink = (code: string): string => location.origin + invitePath(code)
+/** Keeps the address an invite to this room at this table, for people who copy it from there. */
+function showAddress(code: string): void {
+  if (location.pathname + location.hash !== invitePath(code)) history.replaceState(null, '', invitePath(code))
+}
 
 async function copyInvite(code: string): Promise<void> {
   try {
@@ -103,7 +110,7 @@ async function copyInvite(code: string): Promise<void> {
 async function invite(code: string): Promise<void> {
   if (!canShare()) return copyInvite(code)
   try {
-    await share(inviteLink(code))
+    await share(`You're invited to play Durak in room ${code}`, inviteLink(code))
   } catch {
     await copyInvite(code)
   }
@@ -253,7 +260,7 @@ function showHome(message = ''): void {
         h('p', { class: 'invite' }, 'You are invited to room ', h('strong', {}, invited), '.'),
         nameField,
         h('button', { class: 'primary', type: 'submit' }, 'Join the game'),
-        h('button', { class: 'quiet', type: 'button', onclick: () => { history.replaceState(null, '', location.pathname); showHome() } },
+        h('button', { class: 'quiet', type: 'button', onclick: () => { history.replaceState(null, '', HOME); showHome() } },
           'Host or join another room'),
       )
     : h('div', {},
@@ -307,7 +314,6 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
   names.clear()
   catchUp(opened.view?.game)
   searchingSince = Date.now()
-  history.replaceState(null, '', `#${opened.code}`)
   sitIn(opened)
 }
 
@@ -345,7 +351,7 @@ function leave(): void {
   forgetSeat(room.code)
   room.onChange = () => {}
   room.leave()
-  history.replaceState(null, '', location.pathname)
+  history.replaceState(null, '', HOME)
   showHome()
 }
 
@@ -373,9 +379,10 @@ function show(): void {
     forgetSeat(room.code)
     room.onChange = () => {}
     room.leave()
-    history.replaceState(null, '', location.pathname)
+    history.replaceState(null, '', HOME)
     return showHome(reason)
   }
+  showAddress(room.code)
   for (const m of view?.members ?? []) names.set(m.id, m.name)
   if (lesson) {
     keepAwake(room.isHost)

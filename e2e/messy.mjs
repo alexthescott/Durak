@@ -60,7 +60,7 @@ try {
 
   await sam.goto(url)
   await sam.fill('#name', 'Sam')
-  await sam.fill('#code', `${url}#${code}`)
+  await sam.fill('#code', `${url}invite/classic/#${code}`)
   await sam.click('.join button')
   await seated(alex, 2)
   log('the whole invite link works as a room code')

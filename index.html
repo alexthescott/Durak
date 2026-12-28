@@ -2,10 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Everything stays relative to the folder of the game when the address becomes that of a room. -->
+    <base href="./" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="Play Durak online with two to six people. Host a room, share the link, deal." />
     <meta name="theme-color" content="#06130b" />
-    <!-- Chat apps show these when someone shares an invite. They need full addresses. -->
+    <!-- Chat apps show these when someone shares the game. They need full addresses. vite.config.ts changes them for invites. -->
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Come and play Durak" />
     <meta property="og:description" content="A card game for two to six people. The last one holding cards is the fool." />

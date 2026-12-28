@@ -17,8 +17,9 @@ There are five decks: Jester, Sunburst, Daisies, Porcelain, and Black and gold. 
 ## Playing with friends
 
 1. Enter your name and choose **Host a game**.
-2. Choose **Copy invite link** and send it, or read out the six-character room code.
-3. Pick a table and cards, fill empty seats with computer players if you like, and choose **Deal**.
+2. Pick a table and cards.
+3. Choose **Copy invite link** and send it, or read out the six-character room code. Chat apps show the link as an invite, with a picture of the table you picked.
+4. Fill empty seats with computer players if you like, and choose **Deal**.
 
 Computer players get a name at random from a list of a thousand, and come in five levels: Beginner, Easy, Medium, Hard and Expert. Up to Hard, the lower the level, the more often they waste a trump, miss a chance to add a card, or take cards they could have beaten. They play at one of three speeds: Fast, Medium (the default) or Slow, which means thinking for about 1, 3 or 5 seconds before each move. The host picks one level and one speed for all of them.
 
@@ -112,7 +113,7 @@ A table is slow to make the first time: its textures are painted and its shaders
 | `src/engine` | Rules, per-player views and the computer players. `moves.ts` is how Hard plays, `bot.ts` makes the lower levels slip up, and `expert.ts` looks ahead. Doesn't use the network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
 | `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards, and `showroom.ts` keeps the tables ready. `sound.ts` decides what is heard and when. Every sound is a recording, which `recordings.ts` plays a little differently each time. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
-| `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the tables, and draws the icons. |
+| `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the tables and for links, and draws the icons. |
 | `test`, `e2e` | Unit tests, and browser tests of a full game, a careless player, every screen at many sizes, and playing from the home screen. |
 
 ## Development
@@ -130,13 +131,14 @@ npm run bench:floor # the least that drawing could cost with the same picture
 npm run bench:switch # times switching between tables
 npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card and switching tables
 npm run previews    # takes the pictures of the tables that the host chooses from again
+npm run invites     # takes the pictures that chat apps show with a link again
 npm run icons       # draws the icons for home screens again, from bench/icon.svg
 npm run build       # static site in dist/
 ```
 
 To use your own MQTT brokers, set `VITE_BROKERS` to a comma-separated list of `wss://` URLs when building.
 
-Pushing to `master` tests, builds and publishes the site. The link preview in `index.html` has its address written out, so change it there if the site moves. Publishing needs **Settings → Pages → Source** set to **GitHub Actions** once.
+Pushing to `master` tests, builds and publishes the site. The link previews have their address written out in `index.html` and `vite.config.ts`, so change it in both if the site moves. Publishing needs **Settings → Pages → Source** set to **GitHub Actions** once.
 
 This began in 2019 as a pygame project. That code is in the git history, and its card art and fonts are still in `Res/`.
 
