@@ -12,7 +12,7 @@ import type { Lazy } from './work'
  * After each thing it gets ready ahead of time, the graphics card is left alone for this part of the time that took.
  * Everything else on the screen needs it too, other tabs included, and without a real one it is slow.
  */
-const REST = 0.5
+const REST = 0.2
 
 /** Which table, whether the screen is upright, and whether only the top is seen from close up. */
 export type Look = readonly [theme: ThemeId, portrait: boolean, closeUp: boolean]
@@ -43,6 +43,11 @@ export class Showroom {
     return this.table(look)()
   }
 
+  /** Has a table built without waiting for it. */
+  async build(look: Look): Promise<void> {
+    for (const step of this.table(look).ahead()) await (step ?? pause(0))
+  }
+
   /** Gets a table ready that somebody is waiting for. Returns whether it got there before `wanted` said no. */
   async fetch(look: Look, wanted: () => boolean): Promise<boolean> {
     if (this.has(look)) return true
@@ -61,8 +66,10 @@ export class Showroom {
     if (this.preparing) return
     this.preparing = true
     try {
-      // The worker can paint them all meanwhile.
-      for (const look of wanted()) this.table(look).begin()
+      const looks = wanted()
+      // The worker can paint them all meanwhile, and the page can build one while the graphics card is busy with another.
+      for (const look of looks) this.table(look).begin()
+      void this.buildAhead(looks, wanted)
       for (;;) {
         const next = wanted().find((look) => !this.has(look))
         if (!next) return
@@ -73,10 +80,15 @@ export class Showroom {
     }
   }
 
+  private async buildAhead(looks: readonly Look[], wanted: () => readonly Look[]): Promise<void> {
+    for (const look of looks) await inSpareTime(this.table(look).ahead(), () => wanted().some((other) => other.join() === look.join()))
+  }
+
   private async prepareOne(look: Look, wanted: () => boolean): Promise<void> {
     const build = this.table(look)
     if (!(await inSpareTime(build.ahead(), wanted))) return
     const { objects } = build()
+    await this.picture.openGlow()
     if (await this.picture.load(objects, wanted, (busy) => pause(busy * REST))) this.loaded.add(look.join())
     else if (!this.has(look)) this.picture.unload(objects)
   }

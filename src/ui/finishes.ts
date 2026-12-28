@@ -52,6 +52,12 @@ const suit = (ctx: Ctx, which: Suit, x: number, y: number, size: number, turn = 
 
 // --- Materials ----------------------------------------------------------------------------------
 
+/**
+ * Everything can have its corners painted in different colours, and `mergeStill` makes them white if they aren't. Things with
+ * and without would otherwise each need their own shader, and compiling one takes longer than anything else about a table.
+ */
+const COLORED = { vertexColors: true }
+
 /** `edge` is 0 where a surface faces the viewer and 1 where it curves out of sight. */
 const EDGE = 'float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));\n'
 
@@ -82,7 +88,7 @@ export function glass({ clear = 0.04, edge = 0.5, shine = 2.6, color = '#8d9c9e'
 
 /** A drink. Light comes through the middle; towards the sides there is more of it to look through. */
 export function liquid(deep: string, glow: number, options: MeshPhysicalMaterialParameters): MeshPhysicalMaterial {
-  const m = new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05, ...options })
+  const m = new MeshPhysicalMaterial({ ...COLORED, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05, ...options })
   const [r, g, b] = new Color(deep).toArray().map((v) => Number(v.toFixed(4)))
   m.onBeforeCompile = (shader) => {
     shader.uniforms.deep = { value: new Vector4(r, g, b, glow) }
@@ -99,11 +105,11 @@ export function liquid(deep: string, glow: number, options: MeshPhysicalMaterial
 }
 
 export const glazed = (options: MeshPhysicalMaterialParameters): MeshPhysicalMaterial =>
-  new MeshPhysicalMaterial({ roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.18, side: 2, ...options })
+  new MeshPhysicalMaterial({ ...COLORED, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.18, side: 2, ...options })
 export const matte = (options: MeshStandardMaterialParameters): MeshStandardMaterial =>
-  new MeshStandardMaterial({ roughness: 0.9, side: 2, ...options })
+  new MeshStandardMaterial({ ...COLORED, roughness: 0.9, side: 2, ...options })
 export const metal = (color: string, roughness = 0.25): MeshStandardMaterial =>
-  new MeshStandardMaterial({ color, metalness: 1, roughness, side: 2 })
+  new MeshStandardMaterial({ ...COLORED, color, metalness: 1, roughness, side: 2 })
 
 const softSpot = painting(128, 128, (ctx, w) => {
   const g = ctx.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2)

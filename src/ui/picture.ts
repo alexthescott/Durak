@@ -66,6 +66,7 @@ export class Picture {
   private mask = new Mask()
   /** Whether the reflections are there, and everything that every picture needs is compiled. */
   private opened: Promise<void> | undefined
+  private glowOpened: Promise<void> | undefined
   /** The parts of the shadow map to draw next. */
   private shadowParts: (Box2 | 'all')[] = []
   /** Whether anything has ever been drawn into the shadow map. */
@@ -120,18 +121,24 @@ export class Picture {
   }
 
   /** Gets everything ready that has nothing to do with what is in the picture. Safe to call again. */
-  open(): Promise<void> {
+  private open(): Promise<void> {
     return (this.opened ??= this.addReflections().then(async () => {
-      const { bloom, output, buffer, renderer, scene } = this
       this.drawUnseen([])
       await this.finished()
+    }))
+  }
+
+  /** The same for the glow, which not every table has. */
+  openGlow(): Promise<void> {
+    return (this.glowOpened ??= this.open().then(async () => {
+      const { bloom, buffer, renderer } = this
       if (!buffer) return
       const sheet = new Mesh(new PlaneGeometry())
       sheet.frustumCulled = false
-      for (const material of [...bloom.materials, output.material]) {
+      renderer.setRenderTarget(bloom.renderTargetBright)
+      for (const material of bloom.materials) {
         sheet.material = material
-        renderer.setRenderTarget(material === output.material ? null : bloom.renderTargetBright)
-        renderer.compile(sheet, this.camera, scene)
+        renderer.compile(sheet, this.camera, this.scene)
       }
       renderer.setRenderTarget(null)
       await this.finished()
@@ -160,7 +167,7 @@ export class Picture {
    * by itself, but reflections that were made on the card are gone, because there is no copy.
    */
   restore(): void {
-    this.opened = undefined
+    this.opened = this.glowOpened = undefined
     this.shadowed = false
     // three.js starts over with a new shadow map.
     this.splitShadows()
@@ -286,6 +293,7 @@ export class Picture {
         if (!wanted()) return false
       }
       if (buffer && glow === 'fresh') {
+        await this.openGlow()
         this.workOutGlow(null)
         await this.finished()
         if (!wanted()) return false

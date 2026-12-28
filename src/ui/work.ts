@@ -27,6 +27,8 @@ export function once<T>(make: () => Work<T>): Lazy<T> {
   /** What the last step is waiting for. */
   let awaited: Promise<void> | void
   const step = () => {
+    // Several can be waiting for the same thing.
+    if (made) return
     try {
       const { done, value } = (work ??= make()).next()
       awaited = undefined

@@ -73,7 +73,7 @@ const normalMatrix = new Matrix3()
 function spread(mesh: Mesh, name: string, out: Float32Array, start: number): void {
   const { index } = mesh.geometry as BufferGeometry
   const from = mesh.geometry.getAttribute(name) as BufferAttribute | undefined
-  // Whatever has no texture coordinates doesn't need them either.
+  // Whatever has no texture coordinates doesn't need them either, and what has no colours is white.
   if (!from) return
   // Moved first, because most points are in several triangles.
   const moved = from.clone()
@@ -110,9 +110,10 @@ export function mergeStill(objects: Object3D[]): Mesh[] {
     const corners = ({ geometry }: Mesh) => (geometry.index ?? geometry.getAttribute('position')).count as number
     const total = parts.reduce((n, part) => n + corners(part), 0)
     const geometry = new BufferGeometry()
-    for (const name of new Set([...Object.keys(like.geometry.attributes), 'uv'])) {
-      const { itemSize } = (like.geometry.getAttribute(name) as BufferAttribute | undefined) ?? { itemSize: 2 }
-      const all = new Float32Array(total * itemSize)
+    const { vertexColors } = like.material as Material
+    for (const name of new Set([...Object.keys(like.geometry.attributes), 'uv', ...(vertexColors ? ['color'] : [])])) {
+      const itemSize = name === 'uv' ? 2 : 3
+      const all = new Float32Array(total * itemSize).fill(name === 'color' ? 1 : 0)
       let start = 0
       for (const part of parts) {
         spread(part, name, all, start)
