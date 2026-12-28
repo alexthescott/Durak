@@ -31,6 +31,65 @@ export function patchAround(points: Vector2[], margin: number): Patch {
   return [...half(all), ...half([...all].reverse())]
 }
 
+/** A line, by how it is turned and how far it is from the corner of the screen. `x * a + y * b > c` says which side of it a point is on. */
+interface Line { a: number; b: number; c: number }
+
+/** Lines around `points`, the inside being the side on which everything is at least `margin` from their outline. */
+export function linesInside(points: Vector2[], margin: number): Line[] {
+  const outline = patchAround(points, 0)
+  return outline.map((p, i) => {
+    const q = outline[(i + 1) % outline.length]!
+    const length = Math.hypot(q.x - p.x, q.y - p.y) || 1
+    const [a, b] = [(p.y - q.y) / length, (q.x - p.x) / length]
+    return { a, b, c: a * p.x + b * p.y + margin }
+  })
+}
+
+/** The part of a patch on one side of a line. */
+function cut(patch: Patch, { a, b, c }: Line, inside: boolean): Patch {
+  const side = (p: Vector2) => (p.x * a + p.y * b - c) * (inside ? 1 : -1)
+  return patch.flatMap((p, i) => {
+    const q = patch[(i + 1) % patch.length]!
+    const [from, to] = [side(p), side(q)]
+    const crossing = from > 0 !== to > 0 ? [p.clone().lerp(q, from / (from - to))] : []
+    return from > 0 ? [p, ...crossing] : crossing
+  })
+}
+
+/** What is left of a patch without the part that is inside all of `lines`, as patches again. */
+export function without(patch: Patch, lines: Line[]): Patch[] {
+  const out: Patch[] = []
+  let rest = patch
+  for (const line of lines) {
+    // They overlap a little, or pixels could fall through the cracks between them.
+    const outside = cut(rest, { ...line, c: line.c + 1 }, false)
+    if (outside.length > 2) out.push(outside)
+    rest = cut(rest, line, true)
+    if (rest.length < 3) break
+  }
+  return out
+}
+
+/** Puts things that are close together into the same group. `apart` is the area that a group of its own is worth. */
+export function grouped<T>(things: readonly T[], boxOf: (thing: T) => Box2, apart: number): { box: Box2; things: T[] }[] {
+  const area = ({ min, max }: Box2) => (max.x - min.x) * (max.y - min.y)
+  const groups: { box: Box2; things: T[] }[] = []
+  for (const thing of things) {
+    let group = { box: boxOf(thing).clone(), things: [thing] }
+    // Growing can bring it close to a group that was too far away before.
+    for (let i = 0; i < groups.length; i++) {
+      const other = groups[i]!
+      const both = other.box.clone().union(group.box)
+      if (area(both) > area(other.box) + area(group.box) + apart) continue
+      group = { box: both, things: [...other.things, ...group.things] }
+      groups.splice(i, 1)
+      i = -1
+    }
+    groups.push(group)
+  }
+  return groups
+}
+
 /** Enough for a whole deck in flight. */
 const MAX_TRIANGLES = 16384
 
@@ -65,6 +124,11 @@ export class Mask extends Group {
       this.add(mesh)
     })
     this.visible = false
+  }
+
+  /** The triangles that cover all holes. */
+  get openings(): BufferGeometry {
+    return this.holes
   }
 
   /** Hides everything. */

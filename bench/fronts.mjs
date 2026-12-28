@@ -19,7 +19,7 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disab
 const system = '/opt/pw-browsers/chromium'
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1]
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
-const BROKER = 9700 + Math.floor(Math.random() * 200)
+let port = 9700 + Math.floor(Math.random() * 200)
 
 /** Runs in the page before anything else. Notes when things were drawn on the canvas, and when the page was held up. */
 function watch() {
@@ -62,6 +62,7 @@ function watch() {
 }
 
 async function measure(root) {
+  const BROKER = port++
   const browser = await chromium.launch({ ...(existsSync(system) && { executablePath: system }), args: ARGS })
   const out = {}
   const front = async (name, how) => {
@@ -129,14 +130,12 @@ async function measure(root) {
       return Math.max(lobby, ...long.filter(([start]) => start >= clicked - 5 && start < lobby + 100).map(([start, took]) => start + took)) - clicked
     })
   })))))
-  await front('data', async () => {
-    let [bytes, messages] = [0, 0]
-    const count = broker.onMessage((_, payload) => ((bytes += payload.length), messages++))
-    void count
-    return visitGame(browser, url, () => ((bytes = messages = 0)), () => ({ bytes, messages }))
-  })
+  let game
+  const played = async () => (game ??= await playGame(browser, url, broker))
+  await front('page', async () => +(await played()).script.toFixed(2))
+  await front('data', async () => Math.round((await played()).bytes))
   await new Promise((r) => site.httpServer.close(r))
-  await broker.close?.()
+  await broker.stop()
 
   // --- Piece by piece -------------------------------------------------------------------------
   const server = await createServer({ root, logLevel: 'silent', server: { port: 0, hmr: false } })
@@ -255,10 +254,54 @@ async function measure(root) {
   return out
 }
 
-/** A game between a host, a guest and two computers. Returns what the host sent for it, and how long the page took over each change. */
-async function visitGame(browser, url, begin, end) {
-  void [browser, url, begin, end]
-  return 0
+/**
+ * Part of a game between a host, a guest and two computers. Returns what each change of the game took on average: the script
+ * that ran in the page of the host, in milliseconds, and the bytes that were sent to the guest.
+ */
+async function playGame(browser, url, broker) {
+  const contexts = await Promise.all([1, 2].map(() => browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })))
+  const [host, guest] = await Promise.all(contexts.map((c) => c.newPage()))
+  let bytes = 0
+  broker.onMessage((topic, _, length) => (bytes += topic.endsWith('/host') ? 0 : length))
+  await host.goto(url)
+  await host.fill('#name', 'Ann')
+  await host.click('text=Host a game')
+  await host.waitForSelector('.roomcode')
+  await guest.goto(host.url())
+  await guest.fill('#name', 'Ben')
+  await guest.click('text=Join the game')
+  await host.waitForSelector('.people li:nth-child(2)')
+  for (let i = 0; i < 2; i++) await host.click('#bot')
+  await host.click('#speed-fast')
+  // The other tables are made ready until then.
+  await host.waitForTimeout(3000)
+  await host.click('#start')
+  await guest.waitForSelector('.controls')
+  await host.waitForTimeout(3000)
+  const session = await contexts[0].newCDPSession(host)
+  await session.send('Performance.enable')
+  const now = async () => {
+    const { metrics } = await session.send('Performance.getMetrics')
+    const of = (name) => metrics.find((m) => m.name === name).value * 1000
+    const rev = await host.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('durak:host:')))).value.rev)
+    return { rev, script: of('ScriptDuration') + of('LayoutDuration') + of('RecalcStyleDuration'), bytes }
+  }
+  const before = await now()
+  // Whoever can does something, the same way in both builds.
+  for (const page of [host, guest]) {
+    await page.evaluate(() => {
+      const find = (sel, test = () => true) => [...document.querySelectorAll(sel)].find(test)
+      setInterval(() => {
+        const el = find('.keys button[id^=target]') ?? find('[id^=bounce]') ?? find('.keys button', (b) => b.textContent.endsWith('playable')) ?? find('#take') ?? find('#done')
+        el?.click()
+      }, 150)
+    })
+  }
+  await host.waitForTimeout(20_000)
+  const after = await now()
+  await Promise.all(contexts.map((c) => c.close()))
+  const changes = after.rev - before.rev
+  return { script: (after.script - before.script) / changes, bytes: (after.bytes - before.bytes) / changes }
 }
 
 const results = { before: null, after: null }

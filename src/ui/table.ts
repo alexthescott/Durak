@@ -13,7 +13,7 @@ import { FACE_UP, Layout, MAX_FAN, spin } from './layout'
 import type { HandSlot, Screen, Spot } from './layout'
 import { backMaterial, frontMaterial } from './materials'
 import { CARD_H, CARD_T, CARD_W, cardBodyGeometry, cardFrontGeometry, foolsCap, outlineGeometry } from './models'
-import { patchAround } from './patches'
+import { linesInside, patchAround, without } from './patches'
 import type { Patch } from './patches'
 import { Picture } from './picture'
 import { SETTINGS } from './settings'
@@ -94,8 +94,8 @@ export class TableScene {
   private touch = matchMedia('(pointer: coarse)')
   /** All shadows must be redrawn, not only those of cards that moved. */
   private shadowsStale = true
-  /** The part of the lamp's view in which cards moved, from 0 to 1. */
-  private shadowsMoved = new Box2()
+  /** The parts of the lamp's view in which cards moved, from 0 to 1. */
+  private shadowsMoved: Box2[] = []
   /** The view or the furniture has changed, so the whole picture must be redrawn. */
   private pictureStale = true
   /** Otherwise, the parts of the screen that must be. */
@@ -245,7 +245,7 @@ export class TableScene {
     this.arrange()
     this.placeBodies()
     this.changed = []
-    this.shadowsMoved.makeEmpty()
+    this.shadowsMoved = []
     this.shadowsStale = this.pictureStale = this.viewTurned = false
     const glow = this.glows ? 'fresh' : 'none'
     this.noteGlow(glow)
@@ -620,19 +620,48 @@ export class TableScene {
 
   /** Has the next frame redraw something that lies between `corners`, and its shadow, which falls on things up to `heightUnder` it. */
   private touchUpAt(corners: Vector3[], shadow: boolean, middle: Vector3, heightUnder: (shadow: Box3) => number): void {
-    if (shadow && !this.shadowsStale) this.shadowsMoved.union(this.picture.underLamp(corners))
+    if (shadow) this.moveShadow(corners)
     // Everything will be redrawn anyway.
     if (this.pictureStale) return
     this.changed.push(this.patchOf(corners, 3))
     if (!shadow) return
-    // Follow the lamplight past the corners, from the tallest thing below them down to the cloth. A card in flight can be a
-    // long way from its shadow, so the two are separate.
-    const { position: lamp } = this.lights.lamp
-    const fall = (y: number) =>
-      corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp)))
-    const floor = fall(0)
+    const floor = this.fall(corners, 0)
     const top = heightUnder(new Box3().setFromPoints([...floor, ...corners]))
-    this.changed.push(this.patchOf([...floor, ...fall(top)], 2 + this.lights.softEdge * this.pixelsPerUnit(middle)))
+    this.changed.push(this.patchOf([...floor, ...this.fall(corners, top)], 2 + this.lights.softEdge * this.pixelsPerUnit(middle)))
+  }
+
+  /** Has the next frame redraw a card that was between the corners `from` until now, and its shadow. */
+  private touchUpMoved(card: CardMesh, from: Vector3[], wasHeld: boolean): void {
+    const to = cornersOf(card.mesh)
+    const casting = [...(wasHeld ? [] : [from]), ...(card.held ? [] : [to])]
+    for (const corners of casting) this.moveShadow(corners)
+    if (this.pictureStale) return
+    this.changed.push(this.patchOf(from, 3), this.patchOf(to, 3))
+    if (casting.length === 0) return
+    const floors = casting.map((corners) => this.fall(corners, 0))
+    const top = this.heightUnder(card, new Box3().setFromPoints([...floors, ...casting].flat()))
+    const near = Math.max(this.pixelsPerUnit(from[0]!), this.pixelsPerUnit(to[0]!))
+    const soft = 2 + this.lights.softEdge * near
+    const shadows = casting.map((corners, i) => [floors[i]!, this.fall(corners, top)] as const)
+    // Where it was dark and still is, nothing changes, and that is most of a shadow. Its corners are round.
+    const dark = casting.length < 2 ? [] : shadows.flat().flatMap((points) => linesInside(this.flat(points), soft + 1 + 0.05 * near))
+    for (const shadow of shadows) {
+      const patch = this.patchOf(shadow.flat(), soft)
+      this.changed.push(...(dark.length > 0 ? without(patch, dark) : [patch]))
+    }
+  }
+
+  private moveShadow(corners: Vector3[]): void {
+    if (!this.shadowsStale) this.shadowsMoved.push(this.picture.underLamp(corners))
+  }
+
+  /**
+   * Where the lamplight that passes `corners` ends up at height `y`. A card in flight can be a long way from its shadow,
+   * which reaches from the tallest thing below it down to the cloth.
+   */
+  private fall(corners: Vector3[], y: number): Vector3[] {
+    const { position: lamp } = this.lights.lamp
+    return corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp)))
   }
 
   /** How high the things reach that a shadow might fall on between the table and `shadow`. */
@@ -649,11 +678,15 @@ export class TableScene {
 
   /** The part of the screen that `points` cover, and `margin` pixels more. */
   private patchOf(points: Vector3[], margin: number): Patch {
-    const flat = points.map((p) => {
+    return patchAround(this.flat(points), margin)
+  }
+
+  /** Where `points` are on the screen, from the bottom left. */
+  private flat(points: Vector3[]): Vector2[] {
+    return points.map((p) => {
       const { x, y } = this.view.toScreen(p)
       return new Vector2(x, this.layout.height - y)
     })
-    return patchAround(flat, margin)
   }
 
   /** How many CSS pixels one table unit takes up at `place`. */
@@ -777,7 +810,8 @@ export class TableScene {
     const before = front.color.getHex() + front.emissive.getHex() * 2 ** 24
     if (color) front.color.set(color)
     front.emissive.set(emissive)
-    if (front.color.getHex() + front.emissive.getHex() * 2 ** 24 !== before) this.touchUp(card)
+    // Its shadow stays the same.
+    if (front.color.getHex() + front.emissive.getHex() * 2 ** 24 !== before && !this.pictureStale) this.changed.push(this.patchOf(cornersOf(card.mesh), 3))
   }
 
   /** Dims cards that can't be played, unless the player switched that off, and marks the attacks the chosen card can beat. */
@@ -1048,14 +1082,12 @@ export class TableScene {
       if (now < card.start) continue
       const t = (now - card.start) / card.duration
       if (t < 1 && !this.wouldShow(card, t)) continue
-      this.touchUp(card)
-      if (t < 1) this.pose(card, t)
-      else {
-        this.pose(card, 1)
-        card.settled = true
-        if (card.leaving) this.drop(key)
-      }
-      this.touchUp(card)
+      const [from, wasHeld] = [cornersOf(card.mesh), card.held]
+      this.pose(card, Math.min(t, 1))
+      this.touchUpMoved(card, from, wasHeld)
+      if (t < 1) continue
+      card.settled = true
+      if (card.leaving) this.drop(key)
     }
     if (active.length > 0 || viewMoved) this.placeBodies()
 
@@ -1089,12 +1121,12 @@ export class TableScene {
 
   /** Draws the whole picture, or only what lies inside `patches`. `glowMoved` says whether what changed also changes the glow. */
   private paint(patches: Patch[] | null, glowMoved = false): void {
-    const shadows = this.shadowsStale ? 'all' : this.shadowsMoved.isEmpty() ? 'none' : this.shadowsMoved
+    const shadows = this.shadowsStale ? 'all' : this.shadowsMoved.length === 0 ? 'none' : this.shadowsMoved
     if (patches) this.glowMissed.union(new Box2().setFromPoints(patches.flat()).expandByScalar(1))
     const glow = !this.glows ? 'none' : this.glowStale ? 'fresh' : glowMoved ? this.glowMissed : 'same'
     if (!this.picture.paint(patches, { shadows, glow })) return
     this.shadowsStale = this.pictureStale = false
-    this.shadowsMoved.makeEmpty()
+    this.shadowsMoved = []
     if (glow !== 'same') this.noteGlow(glow === 'none' ? glow : 'fresh')
     if (!patches) this.onView()
   }

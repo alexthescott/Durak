@@ -1,28 +1,31 @@
 /** Turns the scene into pixels, and as few of them as possible. */
 import {
-  ACESFilmicToneMapping, Box2, HalfFloatType, Light, Mesh, PCFShadowMap, PlaneGeometry, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
+  ACESFilmicToneMapping, Box2, HalfFloatType, Light, Mesh, MeshDepthMaterial, PCFShadowMap, PlaneGeometry, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import type { Color, Material, Matrix4, Object3D, PerspectiveCamera, Scene, SpotLight } from 'three'
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { GlowingOutput, ReusableBloom } from './bloom'
-import { Mask, boxAround } from './patches'
+import { Mask, boxAround, grouped } from './patches'
 import type { Patch } from './patches'
 import { fetchReflections, makeReflections, unpack } from './reflections'
 import { pause } from './work'
 
 /** What changed since the last time, apart from where things are. */
 export interface Changes {
-  /** The part of the lamp's view in which something that casts a shadow moved, from 0 to 1. */
-  shadows: Box2 | 'all' | 'none'
+  /** The parts of the lamp's view in which something that casts a shadow moved, from 0 to 1. */
+  shadows: readonly Box2[] | 'all' | 'none'
   /** Whether anything glows, and if so, whether the glow already worked out is still right, or in which part of the screen it isn't. */
   glow: 'none' | 'same' | 'fresh' | Box2
 }
 
 /** How many parts a picture that takes long is drawn in. */
 const STRIPS = 6
+/** What a part of the picture has to save to be drawn apart from the others, in square pixels, and the same for shadows, as a part of all of them. */
+const APART = 150_000
+const SHADOWS_APART = 0.03
 /** The layer of whatever is drawn into the shadow map next. */
 const CASTERS = 1
+/** Shadows need to know how far away things are, and nothing else. */
+const DEPTH = new MeshDepthMaterial({ colorWrite: false })
 const corner = new Vector3()
 
 /** The box around `mesh` on the screen (or in the lamp's view), or null if it reaches behind the viewer. */
@@ -53,16 +56,18 @@ const texturesOf = (objects: readonly Object3D[]): Set<Texture> =>
 
 export class Picture {
   readonly renderer: WebGLRenderer
-  /** Null on phones, where bloom costs more battery than it's worth. */
-  private composer: EffectComposer | null = null
-  /** Like the buffer the composer draws into, but tiny. Null on phones, which draw straight to the canvas. */
+  /** Holds the picture before the glow is added, from frame to frame. Null on phones, where bloom costs more battery than it's worth. */
+  private buffer: WebGLRenderTarget | null = null
+  /** Like that one, but tiny. Null on phones, which draw straight to the canvas. */
   private aside: WebGLRenderTarget | null = null
+  /** Card stock sits just under the threshold: flames and polished brass glow, faces stay crisp. */
   private bloom = new ReusableBloom(new Vector2(1, 1), 0.3, 0.5, 1.5)
   private output = new GlowingOutput()
-  private scenery: RenderPass
   private mask = new Mask()
   /** Whether the reflections are there, and everything that every picture needs is compiled. */
   private opened: Promise<void> | undefined
+  /** The parts of the shadow map to draw next. */
+  private shadowParts: (Box2 | 'all')[] = []
   /** Whether anything has ever been drawn into the shadow map. */
   private shadowed = false
   /** The size and sharpness it was last given. */
@@ -71,9 +76,9 @@ export class Picture {
   constructor(
     private canvas: HTMLCanvasElement, private scene: Scene, private camera: PerspectiveCamera, private lamp: SpotLight, readonly rich: boolean,
   ) {
-    // The composer smooths edges itself. The picture is kept because often only part is redrawn.
     // Browsers go to some trouble to show a canvas that was touched, even if it is still empty.
     canvas.style.visibility = 'hidden'
+    // The buffer smooths edges itself. The picture is kept because often only part is redrawn.
     this.renderer = new WebGLRenderer({ canvas, antialias: !rich, preserveDrawingBuffer: true })
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
@@ -83,30 +88,39 @@ export class Picture {
     // Lights never move, so shadows are only redrawn when a card does.
     this.renderer.shadowMap.autoUpdate = false
     lamp.shadow.camera.layers.set(CASTERS)
+    this.splitShadows()
     void fetchReflections().catch(() => {})
     scene.add(this.mask)
-    this.scenery = new RenderPass(scene, camera)
 
     if (rich) {
-      const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4, resolveDepthBuffer: false })
-      this.aside = target.clone()
-      this.composer = new EffectComposer(this.renderer, target)
-      this.composer.addPass(this.scenery)
-      // Card stock sits just under the threshold: flames and polished brass glow, faces stay crisp.
-      this.composer.addPass(this.bloom)
-      // Keeps the picture in one buffer from frame to frame, so part of it can be redrawn in place.
-      this.output.needsSwap = false
-      this.composer.addPass(this.output)
+      this.buffer = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4, resolveDepthBuffer: false })
+      this.aside = this.buffer.clone()
+      this.output.renderToScreen = true
+    }
+  }
+
+  /** Things that move far apart from each other cast shadows far apart, so each part of the shadow map is drawn by itself. */
+  private splitShadows(): void {
+    const { shadowMap } = this.renderer
+    const draw = shadowMap.render
+    shadowMap.render = (...args) => {
+      // Drawing a sheet for the glow or the screen goes through here too, without lights.
+      if (args[0].length === 0) return
+      for (const part of this.shadowParts.splice(0)) {
+        shadowMap.needsUpdate = true
+        this.aimShadows(part)
+        draw.apply(shadowMap, args)
+      }
     }
   }
 
   /** Gets everything ready that has nothing to do with what is in the picture. Safe to call again. */
   open(): Promise<void> {
     return (this.opened ??= this.addReflections().then(async () => {
-      const { bloom, output, composer, renderer, scene } = this
+      const { bloom, output, buffer, renderer, scene } = this
       this.drawUnseen([])
       await this.finished()
-      if (!composer) return
+      if (!buffer) return
       const sheet = new Mesh(new PlaneGeometry())
       sheet.frustumCulled = false
       for (const material of [...bloom.materials, output.material]) {
@@ -143,6 +157,8 @@ export class Picture {
   restore(): void {
     this.opened = undefined
     this.shadowed = false
+    // three.js starts over with a new shadow map.
+    this.splitShadows()
     const { environment } = this.scene
     if (!environment?.isRenderTargetTexture) return
     environment.dispose()
@@ -156,8 +172,9 @@ export class Picture {
     this.shape = shape
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
     this.renderer.setSize(width, height, false)
-    this.composer?.setPixelRatio(this.renderer.getPixelRatio())
-    this.composer?.setSize(width, height)
+    if (!this.buffer) return
+    const { x, y } = this.renderer.getDrawingBufferSize(new Vector2())
+    for (const part of [this.buffer, this.bloom, this.output]) part.setSize(x, y)
   }
 
   /**
@@ -166,48 +183,69 @@ export class Picture {
    * Returns false if none of that is on screen. If it stays `unseen`, the canvas is left as it is.
    */
   paint(patches: Patch[] | null, { shadows, glow }: Changes, unseen = false): boolean {
-    const { renderer, composer, bloom, scene, mask } = this
+    const { renderer, buffer, bloom, output, mask } = this
     const size = renderer.getSize(new Vector2())
-    const background = scene.background as Color
-    const whole = new Box2(new Vector2(), size)
-    const partly = patches !== null && mask.open(patches, size, background)
-    const drawn = partly ? boxAround(patches, new Box2(), size) : whole
-    const area = drawn.isEmpty() ? new Box2(new Vector2(), new Vector2()) : drawn
-    const freshGlow = composer !== null && typeof glow === 'object' ? glow : null
-    const nothing = drawn.isEmpty()
-    if (nothing && (patches!.length > 0 || !composer)) return false
+    const freshGlow = buffer !== null && typeof glow === 'object' ? glow : null
+    // Phones draw straight to the canvas, and there every part costs as much as all of it.
+    const parts = patches && (buffer ? grouped(patches, (p) => boxAround([p], new Box2(), size), APART) : [{ things: patches }])
+      .map(({ things }) => ({ patches: things, box: boxAround(things, new Box2(), size) }))
+      .filter(({ box }) => !box.isEmpty())
+    if (parts?.length === 0 && (patches!.length > 0 || !buffer)) return false
+    this.shadowParts = shadows === 'none' ? [] : shadows === 'all' ? ['all'] : grouped(shadows, (box) => box, SHADOWS_APART).map(({ box }) => box)
 
-    renderer.shadowMap.needsUpdate = shadows !== 'none'
-    if (shadows !== 'none') this.aimShadows(shadows)
-    const skipped = partly && !nothing ? this.skipOutside(patches) : []
+    // The glow reaches further than whatever it comes from, so then all of it is shown, once everything is drawn.
+    const together = freshGlow !== null || glow === 'fresh'
+    const show = (part: Box2 | null) => {
+      output.glow = glow === 'none' ? null : bloom.glow
+      output.parts = part && mask.openings
+      const { x, y } = (part ?? new Box2(new Vector2(), size)).getSize(new Vector2())
+      renderer.setScissor(part?.min.x ?? 0, part?.min.y ?? 0, x, y)
+      renderer.setScissorTest(part !== null)
+      renderer.autoClear = false
+      output.render(renderer, buffer!, buffer!, 0, false)
+      renderer.autoClear = true
+    }
+    if (!parts) this.renderPart(null, size)
+    for (const part of parts ?? []) {
+      const partly = this.renderPart(part, size)
+      if (buffer && !unseen && !together) show(partly ? part.box : null)
+    }
+    if (!buffer || unseen) return true
+    if (together) {
+      const ratio = renderer.getPixelRatio()
+      this.workOutGlow(freshGlow && new Box2(freshGlow.min.clone().multiplyScalar(ratio).floor(), freshGlow.max.clone().multiplyScalar(ratio).ceil()))
+    }
+    if (together || !parts || parts.length === 0) show(null)
+    return true
+  }
+
+  /** Renders everything in one part of the picture, or all of it, but doesn't show it yet if there is a buffer for it. Returns whether it was only the part. */
+  private renderPart(part: { patches: Patch[]; box: Box2 } | null, size: Vector2): boolean {
+    const { renderer, buffer, scene, mask } = this
+    const background = scene.background as Color
+    const partly = part !== null && mask.open(part.patches, size, background)
+    const { min, max } = partly ? part.box : new Box2(new Vector2(), size)
+    const skipped = partly ? this.skipOutside(part.patches) : []
     mask.visible = partly
     // The mask lays down the background where it is needed.
-    renderer.autoClear = this.scenery.clear = !partly
+    renderer.autoClear = !partly
     if (partly) scene.background = null
-
-    const { x, y } = area.getSize(new Vector2())
-    renderer.setScissor(area.min.x, area.min.y, x, y)
-    // The glow reaches further than whatever it comes from.
-    renderer.setScissorTest(partly && !nothing && !freshGlow && glow !== 'fresh')
-    if (composer) {
-      const ratio = renderer.getPixelRatio()
-      this.scenery.enabled = !nothing
-      bloom.enabled = glow === 'fresh' || freshGlow !== null
-      bloom.changed = freshGlow && new Box2(freshGlow.min.clone().multiplyScalar(ratio).floor(), freshGlow.max.clone().multiplyScalar(ratio).ceil())
-      this.output.glow = glow === 'none' ? null : bloom.glow
-      this.output.enabled = !unseen
-      const { readBuffer } = composer
-      readBuffer.scissorTest = partly
+    if (buffer) {
+      buffer.scissorTest = partly
       // Rounded the way the renderer rounds its own.
-      readBuffer.scissor.set(area.min.x, area.min.y, x, y).multiplyScalar(ratio).round()
-      composer.render()
-    } else renderer.render(scene, this.camera)
-
+      buffer.scissor.set(min.x, min.y, max.x - min.x, max.y - min.y).multiplyScalar(renderer.getPixelRatio()).round()
+      renderer.setRenderTarget(buffer)
+    } else {
+      renderer.setScissor(min.x, min.y, max.x - min.x, max.y - min.y)
+      renderer.setScissorTest(partly)
+    }
+    renderer.render(scene, this.camera)
+    renderer.setRenderTarget(null)
     scene.background = background
     renderer.autoClear = true
     mask.visible = false
     for (const mesh of skipped) mesh.layers.enable(0)
-    return true
+    return partly
   }
 
   /**
@@ -216,9 +254,9 @@ export class Picture {
    */
   async paintInTurns(glow: 'none' | 'fresh', wanted: () => boolean): Promise<boolean> {
     const { x: width, y: height } = this.renderer.getSize(new Vector2())
-    const { canvas, composer } = this
+    const { canvas, buffer } = this
     // Without a buffer to collect them in, the strips go straight to the canvas.
-    if (!composer) canvas.style.visibility = 'hidden'
+    if (!buffer) canvas.style.visibility = 'hidden'
     let done = false
     try {
       for (let i = 0; i < STRIPS; i++) {
@@ -228,13 +266,13 @@ export class Picture {
         await this.finished()
         if (!wanted()) return false
       }
-      if (composer && glow === 'fresh') {
+      if (buffer && glow === 'fresh') {
         this.workOutGlow(null)
         await this.finished()
         if (!wanted()) return false
       }
       done = true
-      if (!composer) return true
+      if (!buffer) return true
       this.paint([], { shadows: 'none', glow: glow === 'fresh' ? 'same' : 'none' })
       await this.finished()
       return true
@@ -245,9 +283,9 @@ export class Picture {
 
   /** Works out the glow for what is in the buffer now, but doesn't show it yet. */
   private workOutGlow(changed: Box2 | null): void {
-    const { bloom, composer, renderer } = this
+    const { bloom, buffer, renderer } = this
     bloom.changed = changed
-    bloom.render(renderer, composer!.writeBuffer, composer!.readBuffer)
+    bloom.render(renderer, buffer!, buffer!)
     renderer.setRenderTarget(null)
   }
 
@@ -310,8 +348,7 @@ export class Picture {
     for (const o of guests) scene.add(o)
     // What draws shadows is compiled apart. They are all drawn again before anyone sees them.
     if (!this.shadowed) {
-      renderer.shadowMap.needsUpdate = true
-      this.aimShadows('all')
+      this.shadowParts = ['all']
       this.shadowed = objects.length > 0
     }
     mask.close()
@@ -365,6 +402,7 @@ export class Picture {
     const toTexels = (p: Vector3) => p.applyMatrix4(shadow.matrix).multiplyScalar(mapSize.x)
     this.scene.traverse((o) => {
       if (!(o instanceof Mesh) || !o.castShadow) return
+      o.customDepthMaterial ??= DEPTH
       const box = texels && o.frustumCulled ? boundsOf(o, toTexels, camera.matrixWorldInverse) : null
       if (!texels || !box || box.intersectsBox(texels)) o.layers.enable(CASTERS)
       else o.layers.disable(CASTERS)

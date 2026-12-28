@@ -1,5 +1,5 @@
 import { Box2, DataTexture, Vector2 } from 'three'
-import type { IUniform, ShaderMaterial, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
+import type { BufferGeometry, IUniform, Mesh, ShaderMaterial, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -82,16 +82,33 @@ NO_GLOW.needsUpdate = true
 /** The last step to the screen, which also lays the glow over the picture. */
 export class GlowingOutput extends OutputPass {
   private added: IUniform<Texture> = { value: NO_GLOW }
+  private pixel: IUniform<Vector2> = { value: new Vector2() }
+  private sheet: Mesh
+  private whole: BufferGeometry
 
   constructor() {
     super()
-    this.uniforms.tGlow = this.added
+    Object.assign(this.uniforms, { tGlow: this.added, pixel: this.pixel })
     this.material.uniforms = this.uniforms
     const plain = 'gl_FragColor = texture2D( tDiffuse, vUv );'
     if (!this.material.fragmentShader.includes(plain)) throw new Error('OutputPass has changed')
     this.material.fragmentShader = this.material.fragmentShader
-      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse;\nuniform sampler2D tGlow;')
-      .replace(plain, `${plain}\ngl_FragColor.rgb += texture2D( tGlow, vUv ).rgb;`)
+      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse;\nuniform sampler2D tGlow;\nuniform vec2 pixel;')
+      .replace(plain, 'vec2 at = gl_FragCoord.xy * pixel;\ngl_FragColor = texture2D( tDiffuse, at );\ngl_FragColor.rgb += texture2D( tGlow, at ).rgb;')
+    this.material.vertexShader = 'attribute vec3 position;\nvoid main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }'
+    this.sheet = (this as unknown as { _fsQuad: { _mesh: Mesh } })._fsQuad._mesh
+    this.sheet.frustumCulled = false
+    this.whole = this.sheet.geometry
+  }
+
+  /** `width` and `height` are in pixels. */
+  override setSize(width: number, height: number): void {
+    this.pixel.value.set(1 / width, 1 / height)
+  }
+
+  /** Draws only these triangles, in the same place as on the screen, or everything. */
+  set parts(triangles: BufferGeometry | null) {
+    this.sheet.geometry = triangles ?? this.whole
   }
 
   set glow(texture: Texture | null) {
