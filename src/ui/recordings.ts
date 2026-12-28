@@ -1,11 +1,16 @@
-/** Recordings of real cards. Each kind has several takes, and no take is played the same way twice. */
+/** Everything that can be heard is a recording. Most kinds have several takes, and no take is played the same way twice. */
 
 /** Files are named after their kind and numbered: `place-1.mp3`, `place-2.mp3` and so on. */
-export type Kind = 'place' | 'slide' | 'shove' | 'fan'
+export const KINDS = [
+  'place', 'slide', 'shove', 'fan',
+  'laugh', 'groan', 'gasp', 'clap', 'clink', 'tick',
+  'thud', 'jingle', 'trombone', 'knock',
+] as const
+export type Kind = typeof KINDS[number]
 
-const FILES = import.meta.glob<string>('./recordings/*.mp3', { eager: true, query: '?url', import: 'default' })
+export const FILES = import.meta.glob<string>('./recordings/*.mp3', { eager: true, query: '?url', import: 'default' })
 
-/** How far a card can stray from its recording: enough to hear, not enough to notice. */
+/** How far a sound can stray from its recording: enough to hear, not enough to notice. */
 const PITCH = 0.07
 const LOUD = 0.18
 /** In decibels, above `BRIGHT_FROM` hertz. */
@@ -32,7 +37,7 @@ export function vary(takes: number, last: number | undefined, random: () => numb
   }
 }
 
-/** Where the sound begins. MP3 puts a little silence in front, which would make every card late. */
+/** Where the sound begins. MP3 puts a little silence in front, which would make every sound late. */
 export function onset(samples: Float32Array, rate: number): number {
   const peak = samples.reduce((most, s) => Math.max(most, Math.abs(s)), 0)
   const first = samples.findIndex((s) => Math.abs(s) > peak * 0.05)
@@ -47,11 +52,11 @@ const takes = new Map<Kind, Take[]>()
 const last = new Map<Kind, number>()
 let loading: Promise<void> | undefined
 
-/** Fetches every recording, once. If that fails the table is silent, and the next call tries again. */
+/** Fetches every recording, once. If that fails it stays quiet, and the next sound tries again. */
 export function loadRecordings(): Promise<void> {
   if (!('OfflineAudioContext' in window)) return Promise.resolve()
   return (loading ??= load().catch((err: unknown) => {
-    console.warn('No card sounds:', err)
+    console.warn('No sounds:', err)
     loading = undefined
   }))
 }
@@ -73,7 +78,7 @@ async function load(): Promise<void> {
 /** Plays a kind of sound at a time on the audio clock. With a `length` in seconds, the rest fades out. */
 export function playRecording(audio: BaseAudioContext, kind: Kind, at: number, loud: number, length?: number): void {
   const choices = takes.get(kind)
-  if (!choices) return
+  if (!choices) return void loadRecordings()
   const how = vary(choices.length, last.get(kind))
   last.set(kind, how.take)
   const { buffer, from } = choices[how.take]!

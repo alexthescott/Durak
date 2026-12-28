@@ -1,0 +1,29 @@
+The sounds of Durak
+===================
+
+All of them were trimmed, mixed to one channel, made equally loud and converted to MP3.
+
+
+Under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+
+  trombone    Trombone samples from tonejs-instruments by nbrosowsky
+              https://github.com/nbrosowsky/tonejs-instruments
+              Taken from https://www.npmjs.com/package/tonejs-instrument-trombone-mp3
+              Changed: four notes were retuned and joined into a short tune.
+
+
+In the public domain, CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)
+
+  place, slide, shove, fan
+              Casino Audio by Kenney, https://www.kenney.nl
+  thud, knock Impact Sounds by Kenney, https://www.kenney.nl
+  laugh       sound-cc0 by code4fukui, https://github.com/code4fukui/sound-cc0
+  clink-1     BB_Retail Therapy Sample Pack by Ben Burnes
+  groan, clap, tick, clink-2
+              Authors on OpenGameArt, https://opengameart.org
+  gasp, jingle, clink-3
+              Authors on Freesound, https://freesound.org, through the FSD50K dataset
+
+  All but the cards were taken from these collections:
+              https://www.npmjs.com/package/game-sound-effects
+              https://www.npmjs.com/package/media-cut-workbench-sounds-sfx

@@ -1,4 +1,4 @@
-/** What the table sounds like. Cards are recordings. Reactions and the fool's cap are made here from noise and tones. */
+/** What the table sounds like, and when. */
 import type { GameView } from '../engine/view'
 import type { Reaction } from '../net/reactions'
 import { isOn, speaker } from './device'
@@ -58,117 +58,53 @@ export function playReaction(what: Reaction): void {
   if (audio) voice(audio, what)
 }
 
+/** Plays a recording some seconds from the start of the sound. With a `length`, the rest of it fades out. */
+type Play = (kind: Kind, at: number, loud: number, length?: number) => void
+const from = (audio: BaseAudioContext, start: number): Play =>
+  (kind, at, loud, length) => playRecording(audio, kind, start + at, loud, length)
+
 export function perform(audio: BaseAudioContext, { sound, at, cards = 1 }: Cue): void {
-  SOUNDS[sound](new Kit(audio, audio.currentTime + at / 1000), cards)
+  SOUNDS[sound](from(audio, audio.currentTime + at / 1000), cards)
 }
 
-export const voice = (audio: BaseAudioContext, what: Reaction): void => VOICES[what](new Kit(audio, audio.currentTime + 0.02))
+export const voice = (audio: BaseAudioContext, what: Reaction): void => VOICES[what](from(audio, audio.currentTime + 0.02))
 
-const noises = new WeakMap<BaseAudioContext, AudioBuffer>()
-function noise(audio: BaseAudioContext): AudioBuffer {
-  let buffer = noises.get(audio)
-  if (!buffer) {
-    buffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate)
-    const data = buffer.getChannelData(0)
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-    noises.set(audio, buffer)
-  }
-  return buffer
+/** Cards coming off the deck, one after another. Hands are never perfectly even. */
+function flicks(play: Play, count: number, step: number): void {
+  for (let i = 0; i < count; i++) play('slide', (i + Math.random() * 0.3) * step, 0.2, 0.12)
 }
 
-/** What every sound is made of. Times are in seconds from the start of the sound. */
-class Kit {
-  constructor(private audio: BaseAudioContext, private start: number) {}
-
-  /** Starts at once and dies away, or swells first if it has a `rise`. */
-  private envelope(at: number, length: number, loud: number, rise: number): GainNode {
-    const gain = this.audio.createGain()
-    gain.gain.setValueAtTime(0.0001, at)
-    gain.gain.linearRampToValueAtTime(loud, at + rise)
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
-    gain.connect(this.audio.destination)
-    return gain
-  }
-
-  /** Paper and air: noise around a pitch, which can slide. */
-  rustle(at: number, length: number, loud: number, pitch: number, to = pitch, rise = 0.002): void {
-    const begin = this.start + at
-    const source = this.audio.createBufferSource()
-    source.buffer = noise(this.audio)
-    source.loop = true
-    const filter = this.audio.createBiquadFilter()
-    filter.type = 'bandpass'
-    filter.Q.value = 0.8
-    filter.frequency.setValueAtTime(pitch, begin)
-    filter.frequency.exponentialRampToValueAtTime(to, begin + length)
-    source.connect(filter).connect(this.envelope(begin, length, loud, rise))
-    source.start(begin, Math.random() * 0.9)
-    source.stop(begin + length)
-  }
-
-  tone(at: number, length: number, loud: number, pitch: number, to = pitch, type: OscillatorType = 'sine', rise = 0.005): void {
-    const begin = this.start + at
-    const source = this.audio.createOscillator()
-    source.type = type
-    source.frequency.setValueAtTime(pitch, begin)
-    source.frequency.exponentialRampToValueAtTime(to, begin + length)
-    source.connect(this.envelope(begin, length, loud, rise))
-    source.start(begin)
-    source.stop(begin + length)
-  }
-
-  /** Real cards, which vary by themselves. */
-  cards(kind: Kind, at: number, loud: number, length?: number): void {
-    playRecording(this.audio, kind, this.start + at, loud, length)
-  }
-  /** Cards coming off the deck, one after another. Hands are never perfectly even. */
-  flicks(count: number, step: number): void {
-    for (let i = 0; i < count; i++) this.cards('slide', (i + Math.random() * 0.3) * step, 0.2, 0.12)
-  }
-  bell(at: number, loud: number): void {
-    const vary = 0.94 + Math.random() * 0.12
-    for (const [pitch, part] of [[2090, 1], [3170, 0.6], [4720, 0.35]] as const) this.tone(at, 0.4, loud * part, pitch * vary, pitch * vary, 'sine', 0.002)
-  }
-}
-
-const SOUNDS: Record<Sound, (kit: Kit, cards: number) => void> = {
+const SOUNDS: Record<Sound, (play: Play, cards: number) => void> = {
   // The same pace as in table.ts.
-  deal: (kit, cards) => kit.flicks(cards, Math.min(0.06, 1.5 / cards)),
-  draw: (kit, cards) => kit.flicks(cards, 0.08),
-  attack: (kit) => kit.cards('place', 0, 0.7),
-  defend: (kit) => kit.cards('place', 0, 0.9),
-  bounce: (kit) => {
-    kit.cards('place', 0, 0.7)
-    kit.cards('slide', 0.08, 0.6)
+  deal: (play, cards) => flicks(play, cards, Math.min(0.06, 1.5 / cards)),
+  draw: (play, cards) => flicks(play, cards, 0.08),
+  attack: (play) => play('place', 0, 0.7),
+  defend: (play) => play('place', 0, 0.9),
+  bounce: (play) => {
+    play('place', 0, 0.7)
+    play('slide', 0.08, 0.6)
   },
-  swap: (kit) => kit.flicks(2, 0.14),
-  taking: (kit) => kit.cards('fan', 0, 0.5),
-  clear: (kit) => kit.cards('shove', 0, 0.4),
-  take: (kit) => {
-    kit.cards('shove', 0, 0.55)
-    kit.cards('place', 0.36, 0.5)
+  swap: (play) => flicks(play, 2, 0.14),
+  taking: (play) => play('fan', 0, 0.5),
+  clear: (play) => play('shove', 0, 0.4),
+  take: (play) => {
+    play('shove', 0, 0.55)
+    play('place', 0.36, 0.5)
   },
   // The cap lands, bounces twice with its bells ringing, and then a tune for the fool.
-  fool: (kit) => {
-    kit.tone(0, 0.14, 0.35, 120, 60)
-    for (const [at, loud] of [[0, 0.07], [0.05, 0.05], [0.42, 0.055], [0.46, 0.035], [0.68, 0.04], [0.73, 0.025]] as const) kit.bell(at, loud)
-    const tune = [[1, 523], [1.14, 494], [1.28, 466], [1.42, 440]] as const
-    for (const [at, pitch] of tune) kit.tone(at, 0.17, 0.14, pitch, pitch, 'triangle')
-    kit.tone(1.62, 0.7, 0.16, 349, 330, 'triangle', 0.03)
-    kit.bell(1.62, 0.04)
+  fool: (play) => {
+    play('thud', 0, 0.8)
+    for (const [at, loud] of [[0, 0.45], [0.42, 0.3], [0.68, 0.2]] as const) play('jingle', at, loud)
+    play('trombone', 1, 0.9)
   },
 }
 
-const VOICES: Record<Reaction, (kit: Kit) => void> = {
-  laugh: (kit) => [620, 560, 500, 450].forEach((pitch, i) => kit.tone(i * 0.11, 0.09, 0.13, pitch, pitch * 0.85, 'triangle')),
-  groan: (kit) => kit.tone(0, 0.6, 0.15, 240, 120, 'triangle', 0.08),
-  gasp: (kit) => kit.rustle(0, 0.32, 0.22, 900, 3200, 0.2),
-  clap: (kit) => [0, 0.55, 1.1].forEach((at) => {
-    kit.rustle(at, 0.08, 0.5, 1100)
-    kit.rustle(at + 0.012, 0.06, 0.3, 1900)
-  }),
-  cheers: (kit) => {
-    for (const [pitch, loud] of [[1760, 0.09], [2640, 0.06], [4100, 0.03]] as const) kit.tone(0, 0.5, loud, pitch, pitch, 'sine', 0.002)
-  },
-  hurry: (kit) => [0, 0.25, 0.5, 0.75].forEach((at, i) => kit.tone(at, 0.05, 0.14, i % 2 ? 900 : 1200, i % 2 ? 900 : 1200, 'triangle', 0.002)),
+const VOICES: Record<Reaction, (play: Play) => void> = {
+  laugh: (play) => play('laugh', 0, 0.55),
+  groan: (play) => play('groan', 0, 0.6),
+  gasp: (play) => play('gasp', 0, 0.5),
+  // Nobody claps in perfect time, least of all like this.
+  clap: (play) => [0, 0.55, 1.1].forEach((at) => play('clap', at + Math.random() * 0.05, 0.5)),
+  cheers: (play) => play('clink', 0, 0.6),
+  hurry: (play) => [0, 0.25, 0.5, 0.75].forEach((at) => play('tick', at, 0.45)),
 }

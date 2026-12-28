@@ -1,4 +1,5 @@
 /** What this phone or computer can do for a player besides showing the game. */
+import { playRecording } from './recordings'
 
 const PREFS = {
   /** A sound, and a buzz on phones, when it becomes your turn. */
@@ -51,19 +52,7 @@ export function nudge(): void {
   if (!isOn('nudge')) return
   navigator.vibrate?.([60, 70, 60])
   if (audio?.state !== 'running') return
-  for (const [delay, pitch] of [[0, 392], [0.13, 523]] as const) {
-    const at = audio.currentTime + delay
-    const tone = audio.createOscillator()
-    const volume = audio.createGain()
-    tone.type = 'triangle'
-    tone.frequency.setValueAtTime(pitch, at)
-    volume.gain.setValueAtTime(0, at)
-    volume.gain.linearRampToValueAtTime(0.18, at + 0.01)
-    volume.gain.exponentialRampToValueAtTime(0.001, at + 0.28)
-    tone.connect(volume).connect(audio.destination)
-    tone.start(at)
-    tone.stop(at + 0.3)
-  }
+  for (const [delay, loud] of [[0, 0.7], [0.17, 0.8]] as const) playRecording(audio, 'knock', audio.currentTime + delay, loud)
 }
 
 let wanted = false

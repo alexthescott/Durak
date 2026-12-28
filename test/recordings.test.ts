@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { onset, vary } from '../src/ui/recordings'
+import { FILES, KINDS, onset, vary } from '../src/ui/recordings'
 
-describe('recordings of cards', () => {
+describe('recordings', () => {
+  it('exist for every kind of sound, and for nothing else', () => {
+    const kinds = Object.keys(FILES).map((path) => path.match(/\/([a-z]+)-\d+\.mp3$/)?.[1])
+    expect(new Set(kinds)).toEqual(new Set(KINDS))
+  })
   it('never play the same take twice in a row', () => {
     let last: number | undefined
     const heard = new Set<number>()

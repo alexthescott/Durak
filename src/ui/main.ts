@@ -192,8 +192,10 @@ function toggle(pref: Pref, label: string): HTMLElement {
         setPref(pref, (e.target as HTMLInputElement).checked)
         // So that turning the sound on also shows what it sounds like.
         allowSound()
-        if (pref === 'nudge') setTimeout(nudge, 100)
-        if (pref === 'sounds' && isOn('sounds')) void loadRecordings().then(() => setTimeout(() => playCues([{ sound: 'attack', at: 0 }, { sound: 'defend', at: 250 }]), 100))
+        if ((pref === 'nudge' || pref === 'sounds') && isOn(pref)) {
+          const example = pref === 'nudge' ? nudge : () => playCues([{ sound: 'attack', at: 0 }, { sound: 'defend', at: 250 }])
+          void loadRecordings().then(() => setTimeout(example, 100))
+        }
         update()
       },
     }),
@@ -968,7 +970,7 @@ async function start(): Promise<void> {
   dialog.addEventListener('click', (e) => { if (pressedBeside && beside(e)) dialog.close() })
   // Browsers stay silent until the player has touched the page.
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, allowSound)
-  if (isOn('sounds')) void loadRecordings()
+  if (isOn('sounds') || isOn('nudge')) void loadRecordings()
   everySecond(() => {
     room?.tick()
     if (room && !room.view) update()
