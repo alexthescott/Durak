@@ -32,7 +32,7 @@ Click a card to play it, or drag it onto the table. To beat one of several attac
 
 When you play with other people, the button beside the menu lets you react: laugh, groan, gasp, clap slowly, raise a glass or tell someone to hurry up. It pops up at your seat on everyone's screen.
 
-At the end the fool's cap lands on whoever lost, with a few words about the game: the cards they were left with and who got out first. Only the loser hears the sad trombone. Everyone who isn't a computer also gets a fun fact about how they played, such as picking up the most cards, or getting the fewest trumps and still getting out first.
+At the end the fool's cap lands on whoever lost, with a few words about the game: the cards they were left with and who got out first. The loser hears a sad trombone, and everyone who got away a short fanfare. Everyone who isn't a computer also gets a fun fact about how they played, such as picking up the most cards, or getting the fewest trumps and still getting out first.
 
 The game works on phones, upright or on their side. You can also play all of it with a keyboard or a screen reader.
 
@@ -142,4 +142,4 @@ This began in 2019 as a pygame project. That code is in the git history, and its
 
 ## License
 
-[MIT](LICENSE). The fonts in `Res/Font` are other people's work, under their own licenses, and the game does not use them. The sounds in `src/ui/recordings` are free to use as well: the cards are by [Kenney](https://www.kenney.nl), and [the credits](public/sound-credits.txt) list the rest. All are in the public domain (CC0) except the trombone, which is [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+[MIT](LICENSE). The fonts in `Res/Font` are other people's work, under their own licenses, and the game does not use them. The sounds in `src/ui/recordings` are free to use as well: the cards are by [Kenney](https://www.kenney.nl), and [the credits](public/sound-credits.txt) list the rest. All are in the public domain (CC0) except the trombone and the trumpet, which are [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

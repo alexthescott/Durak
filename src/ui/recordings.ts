@@ -4,7 +4,7 @@
 export const KINDS = [
   'place', 'slide', 'shove', 'fan',
   'laugh', 'groan', 'gasp', 'clap', 'clink', 'tick',
-  'thud', 'jingle', 'trombone', 'knock',
+  'thud', 'jingle', 'trombone', 'trumpet', 'knock',
 ] as const
 export type Kind = typeof KINDS[number]
 

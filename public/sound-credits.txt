@@ -10,6 +10,10 @@ Under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
               https://github.com/nbrosowsky/tonejs-instruments
               Taken from https://www.npmjs.com/package/tonejs-instrument-trombone-mp3
               Changed: four notes were retuned and joined into a short tune.
+  trumpet     Trumpet samples from tonejs-instruments by nbrosowsky
+              https://github.com/nbrosowsky/tonejs-instruments
+              Taken from https://www.npmjs.com/package/tonejs-instrument-trumpet-mp3
+              Changed: a few notes were retuned and joined into two short fanfares.
 
 
 In the public domain, CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)

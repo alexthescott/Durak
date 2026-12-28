@@ -5,7 +5,7 @@ import { isOn, speaker } from './device'
 import { playRecording } from './recordings'
 import type { Kind } from './recordings'
 
-export type Sound = 'deal' | 'draw' | 'attack' | 'defend' | 'bounce' | 'swap' | 'taking' | 'clear' | 'take' | 'cap' | 'fool'
+export type Sound = 'deal' | 'draw' | 'attack' | 'defend' | 'bounce' | 'swap' | 'taking' | 'clear' | 'take' | 'cap' | 'fool' | 'win'
 export interface Cue {
   sound: Sound
   /** Milliseconds from now, to match how long the cards take to get there. */
@@ -23,6 +23,8 @@ const DRAWN = 460
 const CAP_LANDS = 1200
 /** Once the cap has stopped bouncing. */
 const TUNE = CAP_LANDS + 1000
+/** In a draw there is no cap to wait for, only the last cards. */
+const DRAW_TUNE = 700
 
 /** What `me` hears when the game goes from one view to the next. */
 export function cuesFor(before: GameView | undefined, now: GameView, me: string): Cue[] {
@@ -47,10 +49,11 @@ export function cuesFor(before: GameView | undefined, now: GameView, me: string)
     const drawn = before.deck - now.deck
     if (drawn > 0) add('draw', DRAWN, drawn)
   }
-  if (now.over?.durak && !before.over) {
-    add('cap', CAP_LANDS)
-    // Only the fool gets the sad trombone. Everyone else got away.
-    if (now.over.durak === me) add('fool', TUNE)
+  if (now.over && !before.over) {
+    const { durak } = now.over
+    if (durak) add('cap', CAP_LANDS)
+    // A sad trombone for the fool, and a fanfare for everyone who got away. Whoever only watched did neither.
+    if (now.players.some((p) => p.id === me)) add(durak === me ? 'fool' : 'win', durak ? TUNE : DRAW_TUNE)
   }
   return cues
 }
@@ -103,6 +106,7 @@ const SOUNDS: Record<Sound, (play: Play, cards: number) => void> = {
     for (const [at, loud] of [[0, 0.45], [0.42, 0.3], [0.68, 0.2]] as const) play('jingle', at, loud)
   },
   fool: (play) => play('trombone', 0, 0.9),
+  win: (play) => play('trumpet', 0, 0.65),
 }
 
 const VOICES: Record<Reaction, (play: Play) => void> = {

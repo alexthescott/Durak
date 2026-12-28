@@ -39,13 +39,18 @@ describe('the sounds of the table', () => {
     const over: Game = { ...start, bout: 9, over: { durak: 'a' } }
     expect(heard(over, start)).toEqual(['deal'])
   })
-  it('end with a sad trombone for the fool, and only for the fool', () => {
+  it('end with a sad trombone for the fool, and a fanfare for everyone who got away', () => {
     const playing: Game = { ...start, bout: 9 }
     const lost: Game = { ...playing, over: { durak: 'a' } }
     expect(heard(playing, lost, 'a')).toEqual(['cap', 'fool'])
-    expect(heard(playing, lost, 'b')).toEqual(['cap'])
+    expect(heard(playing, lost, 'b')).toEqual(['cap', 'win'])
     expect(heard(playing, lost, 'someone watching')).toEqual(['cap'])
-    expect(heard(lost, lost, 'a')).toEqual([])
-    expect(heard(playing, { ...playing, over: { durak: null } })).toEqual([])
+    for (const id of ['a', 'b']) expect(heard(lost, lost, id)).toEqual([])
+  })
+  it('end with a fanfare for all the players in a draw', () => {
+    const playing: Game = { ...start, bout: 9 }
+    const draw: Game = { ...playing, over: { durak: null } }
+    for (const id of ['a', 'b', 'c']) expect(heard(playing, draw, id)).toEqual(['win'])
+    expect(heard(playing, draw, 'someone watching')).toEqual([])
   })
 })
