@@ -198,7 +198,6 @@ function showHome(message = ''): void {
   document.title = 'Durak'
   render(labels)
   applyTheme('classic')
-  table.showHome()
   const invited = codeInUrl()
 
   const name = h('input', {
@@ -258,16 +257,22 @@ function showHome(message = ''): void {
         }, code, h('button', { type: 'submit' }, 'Join')),
       )
 
-  render(ui,
-    h('section', { class: 'home' },
-      h('h1', {}, 'Durak'),
-      h('p', { class: 'lede' }, 'A card game for two to six people. The last one holding cards is the fool.'),
-      message && h('p', { class: 'notice', role: 'alert' }, message),
-      actions,
-      h('button', { id: 'rules', class: 'quiet', type: 'button', onclick: showLesson }, 'How to play'),
-    ),
+  const home = h('section', { class: 'home' },
+    h('h1', {}, 'Durak'),
+    h('p', { class: 'lede' }, 'A card game for two to six people. The last one holding cards is the fool.'),
+    message && h('p', { class: 'notice', role: 'alert' }, message),
+    actions,
+    h('button', { id: 'rules', class: 'quiet', type: 'button', onclick: showLesson }, 'How to play'),
   )
+  render(ui, home)
+  // After the form, which decides what there is room for above it.
+  table.showHome()
+  fitHome.disconnect()
+  fitHome.observe(home)
 }
+
+/** The form can still change height, like when its typeface arrives. */
+const fitHome = new ResizeObserver(() => table.fitHome())
 
 // --- Rooms --------------------------------------------------------------------------------------
 
@@ -839,6 +844,7 @@ async function start(): Promise<void> {
   }
   playAtTable()
   table.onView = followView
+  table.titleTop = () => document.querySelector('.home h1')?.getBoundingClientRect().top ?? Infinity
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && selected && !dialog.open) {
       selected = null

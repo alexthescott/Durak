@@ -58,6 +58,8 @@ export class TableScene {
   onLayout: () => void = () => {}
   /** Fires when only the view moved, so labels need to follow. */
   onView: () => void = () => {}
+  /** Where the title of the front page begins, in pixels from the top. On upright screens it is below the cap and the cards. */
+  titleTop: () => number = () => Infinity
 
   private picture: Picture
   private scene = new Scene()
@@ -192,6 +194,13 @@ export class TableScene {
     this.resize()
   }
 
+  /** Lays the front page again, after its form has moved. */
+  fitHome(): void {
+    if (!this.view.closeUp) return
+    this.layHome()
+    this.redraw()
+  }
+
   private layHome(): void {
     const spread: Card[] = ['Spades12', 'Hearts13', 'Clubs11', 'Diamonds14']
     const { portrait, width, top } = this.layout
@@ -224,6 +233,14 @@ export class TableScene {
     this.cap.scale.setScalar(portrait ? 0.85 : size / 1.3)
     this.cap.visible = fits
     this.capDrop = null
+    if (!portrait) return
+    // The form stands at the bottom, so on short screens its title comes up to the cards. The cap has room for longer.
+    // Its letters begin a few pixels below the top of their box.
+    const title = this.titleTop() + 4
+    const reaches = (points: Vector3[]) => points.some((p) => this.view.toScreen(p).y > title)
+    if (spread.some((card) => reaches(cornersOf(this.cards.get(card)!.mesh)))) for (const card of spread) this.drop(card)
+    // Its lowest bell.
+    this.cap.visible = !reaches([new Vector3(0.44, 0.35, this.cap.position.z + 1.1)])
   }
 
   /** People gathering around a closed deck. */

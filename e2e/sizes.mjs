@@ -81,6 +81,29 @@ function inspect() {
   return out
 }
 
+/** Whether the table shows a card or the cap behind the title of the front page. Only the cloth belongs there, and it is green. */
+async function behindTitle(page) {
+  const title = await page.evaluate(() => {
+    const h1 = document.querySelector('.home h1')
+    // The other checks scroll the form where it is taller than the screen.
+    h1.parentElement.scrollTop = 0
+    const letters = document.createRange()
+    letters.selectNodeContents(h1)
+    const { x, y, height } = h1.getBoundingClientRect()
+    return { x, y, width: letters.getBoundingClientRect().width, height }
+  })
+  const picture = await page.screenshot({ clip: title, style: '#ui { visibility: hidden }' })
+  return page.evaluate(async (data) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob())
+    const paper = new OffscreenCanvas(image.width, image.height).getContext('2d')
+    paper.drawImage(image, 0, 0)
+    const { data: rgba } = paper.getImageData(0, 0, image.width, image.height)
+    let other = 0
+    for (let i = 0; i < rgba.length; i += 4) if (Math.max(rgba[i], rgba[i + 2]) > rgba[i + 1]) other++
+    return other / (rgba.length / 4) > 0.01
+  }, picture.toString('base64'))
+}
+
 async function person() {
   // Only the layout matters here, and fewer pixels are quicker to draw.
   const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce', deviceScaleFactor: 0.5 })
@@ -98,6 +121,7 @@ async function everySize(page, screen, sizes = SIZES) {
     await page.setViewportSize({ width, height })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))))
     for (const p of await page.evaluate(inspect)) problems.push(`${screen}, ${width} by ${height}: ${p}`)
+    if (await page.locator('.home h1').count() && await behindTitle(page)) problems.push(`${screen}, ${width} by ${height}: the title is over the cards`)
   }
   await phone.detach()
   log(screen)
@@ -209,7 +233,11 @@ try {
     },
     async (page) => {
       await page.goto(url)
-      await everySize(page, 'front page', SIZES.filter((_, i) => i < 2 || i % 2))
+      await everySize(page, 'front page', [
+        ...SIZES.filter((_, i) => i < 2 || i % 2),
+        // A small iPhone, from its home screen and in Safari. The cards only just fit on the first.
+        [375, 667, { top: 20 }], [375, 553],
+      ])
       await page.goto('about:blank')
       await page.goto(`${url}#ABC234`)
       await page.waitForSelector('text=You are invited to room')
