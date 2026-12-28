@@ -24,7 +24,7 @@ Computer players get a name at random from a list of a thousand, and come in fou
 
 The host can change the speed from the menu at any time, but the table, the cards and the level only between games.
 
-**How to play**, on the front page and in the menu, teaches the rules one page at a time while the cards on the table act them out. The last two pages sum up how to play with a pack of your own.
+**How to play**, on the front page and in the menu, teaches the rules one page at a time while the cards on the table act them out. The last page sums up a whole round, for playing with a pack of your own.
 
 Click a card to play it, and drag the table to look around. If you reload the page, you keep your seat. Under **Your settings** in the menu you can turn on a sound for when it is your turn. Two other settings are on to begin with: the game passes for you when you have nothing to add, and it highlights the cards you can play.
 

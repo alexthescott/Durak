@@ -167,7 +167,7 @@ try {
         await page.click('#lesson-next')
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
       }
-      assert.ok(seen.length > 25 && seen.at(-1) === 'One round, start to finish', `the lesson stopped at ${seen.at(-1)}`)
+      assert.ok(seen.length > 20 && seen.at(-1) === 'One round, start to finish', `the lesson stopped at ${seen.at(-1)}`)
       assert.equal(await page.inputValue('#name'), 'Half typed', 'the lesson lost what was typed')
       log(`${seen.length} pages of the lesson, by pressing Next`)
 
@@ -176,7 +176,7 @@ try {
         await page.click(`#rule-${id}`)
       }
       await page.click('#rules')
-      for (const [i, id] of ['attack', 'onward'].entries()) {
+      for (const [i, id] of ['attack', 'bounced'].entries()) {
         await open(id)
         await everySize(page, `lesson, ${id}`, SIZES.filter((_, n) => n < 2 || n % 2 === i))
       }

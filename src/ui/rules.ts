@@ -98,21 +98,11 @@ export const PAGES: Page[] = [
     }),
   },
   {
-    id: 'cards', chapter: SETUP, title: 'The cards',
-    text: [
-      'You need an ordinary pack of 52 cards, without the jokers.',
-      'In every suit the 2 is the lowest card and the ace is the highest. Your hand shows all the spades in order, from low to high.',
-    ],
-    start: () => {
-      const game = position('you', 'Hearts2', 0, [fullDeck().slice(0, 13), [], [], []])
-      return { ...game, discard: [], players: game.players.slice(0, 1), defender: 'you', finished: [] }
-    },
-  },
-  {
     id: 'deal', chapter: SETUP, title: 'Deal six cards each',
     text: [
+      'Take an ordinary pack of 52 cards, without the jokers. In every suit the 2 is the lowest card and the ace is the highest.',
       "Shuffle, and deal everyone six cards face down. Look at your own, and don't show them to anyone.",
-      'In this lesson Anna sits on your left, Boris across from you and Vera on your right. The number after each name is how many cards they hold.',
+      'Here Anna sits on your left, Boris across from you and Vera on your right. The number after each name is how many cards they hold.',
     ],
     start: firstDeal, deal: true,
   },
@@ -157,18 +147,10 @@ export const PAGES: Page[] = [
   {
     id: 'trumping', chapter: FIGHT, title: 'Beating a card with a trump',
     text: [
-      'You have no higher diamond, but any trump beats any card of another suit, even a 2 against an ace.',
-      'Your {Hearts5} beats the {Diamonds7}. It also puts a new rank on the table, so now fives can be added as well.',
+      'You have no higher diamond, but any trump beats any card of another suit, even a 2 against an ace. Your {Hearts5} beats the {Diamonds7}.',
+      'You can attack with trumps too, and only a higher trump beats a trump. Anna adds the {Hearts7}. Your {Hearts2} is too low for it, so you play the {Hearts11}.',
     ],
-    moves: [defend('you', 'Hearts5', 'Diamonds7')],
-  },
-  {
-    id: 'overtrump', chapter: FIGHT, title: 'Trump against trump',
-    text: [
-      'You can attack with trumps too, and only a higher trump beats a trump.',
-      'Anna adds the {Hearts7}. Your {Hearts2} is too low for it, so you play the {Hearts11}.',
-    ],
-    moves: [attack('anna', 'Hearts7'), defend('you', 'Hearts11', 'Hearts7')],
+    moves: [defend('you', 'Hearts5', 'Diamonds7'), attack('anna', 'Hearts7'), defend('you', 'Hearts11', 'Hearts7')],
   },
   {
     id: 'held', chapter: FIGHT, title: 'Holding off the attack',
@@ -186,14 +168,6 @@ export const PAGES: Page[] = [
     ],
   },
   {
-    id: 'yours', chapter: FIGHT, title: 'Your attack',
-    text: [
-      'Now you attack Anna, on your left. You open with the {Clubs6}.',
-      'The attacker can add cards like everyone else, and nobody has to wait for the defender to answer. So you add the {Diamonds6} straight away.',
-    ],
-    moves: [attack('you', 'Clubs6'), attack('you', 'Diamonds6')],
-  },
-  {
     id: 'limit', chapter: FIGHT, title: 'How many cards you can add',
     text: [
       'There can never be more unbeaten cards on the table than the defender has cards in their hand.',
@@ -207,26 +181,20 @@ export const PAGES: Page[] = [
   {
     id: 'take', chapter: TAKING, title: 'Giving up',
     text: [
-      'Back to your attack on Anna. She beats the {Clubs6} with the {Clubs8}, but has nothing that beats the {Diamonds6}.',
+      'Back in the first game, you attack Anna with the {Clubs6} and add the {Diamonds6} without waiting for her answer. She beats the {Clubs6} with the {Clubs8}, but has nothing that beats the {Diamonds6}.',
       "A defender who can't beat every card, or doesn't want to, says that they are taking the cards. That doesn't end the round just yet.",
     ],
-    start: () => after('yours'),
-    moves: [defend('anna', 'Clubs8', 'Clubs6'), take('anna')],
+    start: () => after('draw'),
+    moves: [attack('you', 'Clubs6'), attack('you', 'Diamonds6'), defend('anna', 'Clubs8', 'Clubs6'), take('anna')],
   },
   {
     id: 'countdown', chapter: TAKING, title: 'Three seconds to add more',
     text: [
       'Count down from three, out loud. Until then anyone can still add cards, under the usual limit. There is an eight on the table now, so you add the {Diamonds8}.',
-      'A new card stops the count, and Anna chooses again: defend after all, or take, which starts a new count. A card played right at the end still counts.',
+      'A new card stops the count, even at the last moment, and Anna chooses again: defend after all, or take, which starts a new count.',
+      "If nobody adds a card, she can't change her mind. Stop early if everyone is done, or if she can't be given any more cards.",
     ],
     moves: [attack('you', 'Diamonds8')],
-  },
-  {
-    id: 'count', chapter: TAKING, title: 'When the count ends',
-    text: [
-      "If nobody adds a card, the defender can't change their mind, and the round ends when the count does.",
-      "There is no need to count to the end once everyone says they are done, or once the defender can't be given any more cards.",
-    ],
   },
   {
     id: 'taken', chapter: TAKING, title: 'Picking up the cards',
@@ -261,29 +229,11 @@ export const PAGES: Page[] = [
   {
     id: 'bounced', chapter: BOUNCING, title: 'A new defender',
     text: [
-      'You add the {Diamonds9} and bounce the attack to Anna. Now she is the defender, and she has to deal with both nines.',
-      'You have joined the attackers, so you can add cards against her like the others.',
+      'You add the {Diamonds9} and bounce the attack to Anna. Now she is the defender, and you can add cards against her like the others.',
+      'The new defender can bounce it too, in either direction, even back to you. Anna adds the {Clubs9} and sends it to Boris, who now faces three cards.',
+      "Bouncing doesn't change who draws first. That is still Vera, who opened the attack.",
     ],
-    moves: [bounce('you', 'Diamonds9', 'anna')],
-  },
-  {
-    id: 'onward', chapter: BOUNCING, title: 'Bouncing it again',
-    text: [
-      'The new defender can bounce it too, in either direction, even back to you. It can go on for as long as someone has a matching card.',
-      'Anna adds the {Clubs9} and sends it to Boris. Now he faces three cards.',
-    ],
-    moves: [bounce('anna', 'Clubs9', 'boris')],
-  },
-  {
-    id: 'bouncedraw', chapter: BOUNCING, title: 'Drawing after a bounce',
-    text: [
-      'Boris beats all three, so he attacks next, as usual.',
-      "Bouncing doesn't change who draws first. Vera opened the attack, so she does, even though you and Anna bounced it. Then it goes to the left as always: you, Anna, and Boris.",
-    ],
-    moves: [
-      defend('boris', 'Spades12', 'Spades9'), defend('boris', 'Diamonds13', 'Diamonds9'), defend('boris', 'Clubs11', 'Clubs9'),
-      done('you'), done('anna'), done('vera'),
-    ],
+    moves: [bounce('you', 'Diamonds9', 'anna'), bounce('anna', 'Clubs9', 'boris')],
   },
   {
     id: 'enough', chapter: BOUNCING, title: 'Who you can bounce to',
@@ -300,8 +250,8 @@ export const PAGES: Page[] = [
   {
     id: 'right', chapter: BOUNCING, title: 'Bouncing to the right',
     text: [
-      'Play goes to the left, so bouncing to the right sends the attack backwards. That changes who attacks next.',
-      'Vera attacks you with the {Clubs5}. You add the {Diamonds5} and send it straight back to her.',
+      'Play goes to the left, so bouncing to the right sends the attack backwards. Vera attacks you with the {Clubs5}. You add the {Diamonds5} and send it straight back to her.',
+      'She beats both cards, which would normally earn her the next attack. But beating an attack that was bounced to the right earns nothing, because the turn has already gone past her. It goes on to the player on her left, and that is you.',
     ],
     start: () => position('vera', 'Hearts2', 14, [
       ['Spades4', 'Diamonds5', 'Clubs8', 'Spades10', 'Diamonds13', 'Hearts9'],
@@ -309,30 +259,18 @@ export const PAGES: Page[] = [
       ['Clubs3', 'Diamonds6', 'Spades8', 'Clubs11', 'Diamonds12', 'Hearts7'],
       ['Clubs5', 'Spades7', 'Clubs10', 'Diamonds11', 'Clubs13', 'Hearts3'],
     ], ['Spades9', 'Clubs7', 'Clubs12', 'Diamonds8']),
-    moves: [attack('vera', 'Clubs5'), bounce('you', 'Diamonds5', 'vera')],
-  },
-  {
-    id: 'passed', chapter: BOUNCING, title: 'The turn has already passed',
-    text: [
-      'Vera beats both cards. Normally that would earn her the next attack.',
-      'But beating an attack that was bounced to the right earns nothing, because the turn has already gone past her. It goes on to the player on her left, and that is you.',
+    moves: [
+      attack('vera', 'Clubs5'), bounce('you', 'Diamonds5', 'vera'),
+      defend('vera', 'Clubs10', 'Clubs5'), defend('vera', 'Diamonds11', 'Diamonds5'),
     ],
-    moves: [defend('vera', 'Clubs10', 'Clubs5'), defend('vera', 'Diamonds11', 'Diamonds5')],
   },
   {
     id: 'skipped', chapter: BOUNCING, title: 'A bounce costs a turn',
     text: [
-      'A bounce counts as an attack, so you are skipped if you would attack right after a round in which you bounced. The next attack goes to Anna, on your left.',
-      'You can still add cards to her attack, like anyone else.',
+      'A bounce counts as an attack, so you are skipped if you would attack right after a round in which you bounced. The next attack goes to Anna, on your left. You can still add cards to it.',
+      'You only ever miss the very next attack, even if you bounced several times or had to take the cards as well. If someone else was due to attack then anyway, you lose nothing.',
     ],
     moves: [done('you'), done('anna'), done('boris')],
-  },
-  {
-    id: 'cost', chapter: BOUNCING, title: 'Never more than one turn',
-    text: [
-      'A bounce can only cost you the very next attack. If someone else was due to attack then anyway, you lose nothing, and you attack as usual when your turn comes.',
-      'Bouncing several times in a round still costs one turn. So does bouncing and then having to take the cards.',
-    ],
   },
   {
     id: 'pair', chapter: BOUNCING, title: 'With two players',
@@ -349,46 +287,28 @@ export const PAGES: Page[] = [
     ],
   },
   {
-    id: 'empty', chapter: ENDING, title: 'When the deck runs out',
+    id: 'out', chapter: ENDING, title: 'Getting out',
     text: [
-      'Once the deck is empty and the trump card has been drawn, nobody draws any more. If it runs out while people are drawing, the last in line get fewer cards, or none.',
-      'Everything else stays the same, with fewer and fewer cards. Boris has already played all of his, and you have two kings left.',
+      'Once the deck is gone, trump card included, nobody draws any more. The last in line may get fewer cards, or none.',
+      'From then on, playing your last card puts you out of the game, and safe, even in the middle of a round. Boris is out already. You attack with both kings and are out too, so turns pass over you.',
+      'While there is still a deck, an empty hand only means you draw again after the round.',
     ],
     start: () => position('you', 'Hearts2', 0, [
       ['Spades13', 'Diamonds13'], ['Clubs6', 'Spades14', 'Hearts4'], [], ['Diamonds7', 'Clubs9'],
     ]),
-  },
-  {
-    id: 'out', chapter: ENDING, title: 'Getting out',
-    text: [
-      'With no deck left, playing your last card puts you out of the game, and safe, even in the middle of a round. You attack with both kings and you are out. From now on, turns pass over you.',
-      "While there is still a deck, an empty hand doesn't mean you are out. You draw again after the round.",
-    ],
     moves: [attack('you', 'Spades13'), attack('you', 'Diamonds13')],
   },
   {
     id: 'durak', chapter: ENDING, title: 'The durak',
     text: [
       'The others play on until only one of them has cards. Anna beats your kings, then attacks Vera with her last card. Vera beats it, but still has a card left, so she is the durak.',
-      'If the last players run out of cards in the same round, it is a draw and nobody is the fool. Then shuffle, and deal again.',
+      'If the last players run out of cards in the same round, it is a draw and nobody is the fool.',
+      'Durak has many versions. At your own table, agree on the rules before you deal.',
     ],
     moves: [
       defend('anna', 'Spades14', 'Spades13'), defend('anna', 'Hearts4', 'Diamonds13'), done('vera'),
       attack('anna', 'Clubs6'), defend('vera', 'Clubs9', 'Clubs6'),
     ],
-  },
-  {
-    id: 'setup', chapter: REAL, title: 'Setting up your own game',
-    text: [],
-    steps: [
-      'Find two to six players. Take the jokers out of the pack, and shuffle.',
-      'Deal six cards to everyone.',
-      'Turn up the next card for trumps, and put the rest on top so that half of it shows.',
-      'The lowest card attacks first, to the left. Trumps count as the highest.',
-      'Say it aloud when you are done adding, and when you take. Count to three before anyone picks up.',
-      'Durak has many versions. If someone knows another, agree on the rules before you deal.',
-    ],
-    start: firstDeal, deal: true,
   },
   {
     id: 'round', chapter: REAL, title: 'One round, start to finish',

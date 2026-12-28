@@ -130,8 +130,7 @@ export class Lesson {
   private placeLabels(): void {
     const { table } = this.around
     const { view } = this
-    // One page shows a hand and nothing else.
-    if (!view || view.players.length < 2) return showLabels([])
+    if (!view) return showLabels([])
     const tags = view.players.slice(1).map((p) =>
       seatTag(table, p.id, NAMES[p.id as Who], view.finished.includes(p.id) ? null : p.cards, gameRole(view, p)))
     showLabels(view.over ? tags : [...tags, deckTag(table, view)])

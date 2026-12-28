@@ -16,8 +16,8 @@ const hand = (g: Game, id: string) => g.players.find((p) => p.id === id)!.hand
 const you = (g: Game) => optionsFor(viewFor(g, 'you'), 'you')
 
 describe('the lesson', () => {
-  // The first two pages show a picture rather than a game.
-  it.each(PAGES.slice(2).map((p) => p.id))('plays by the rules with one whole pack: %s', (id) => {
+  // The first page shows a picture rather than a game.
+  it.each(PAGES.slice(1).map((p) => p.id))('plays by the rules with one whole pack: %s', (id) => {
     for (const g of positions(at(id))) {
       const cards = [...g.deck, ...g.discard, ...g.players.flatMap((p) => p.hand), ...g.table.flatMap((p) => (p.defence ? [p.attack, p.defence] : [p.attack]))]
       expect(cards.sort()).toEqual(fullDeck().sort())
@@ -60,7 +60,7 @@ describe('what the pages claim', () => {
   it('lets you beat as described', () => {
     expect([...you(end('attack')).defences.keys()].sort()).toEqual(['Clubs10', 'Hearts11', 'Hearts2', 'Hearts5'])
     expect([...you(end('add')).defences.keys()].every((c) => c.startsWith('Hearts'))).toBe(true)
-    expect([...you(positions(at('overtrump'))[1]!).defences.keys()]).toEqual(['Hearts11'])
+    expect([...you(positions(at('trumping'))[2]!).defences.keys()]).toEqual(['Hearts11'])
   })
   it('hands you the attack, with the draws in the order it says', () => {
     const g = end('held')
@@ -79,7 +79,7 @@ describe('what the pages claim', () => {
   it('makes Anna take everything and miss a turn', () => {
     const before = end('take')
     expect(before.taking).toBe(true)
-    expect(optionsFor(viewFor(positions(at('take'))[1]!, 'anna'), 'anna').defences.size).toBe(0)
+    expect(optionsFor(viewFor(positions(at('take'))[3]!, 'anna'), 'anna').defences.size).toBe(0)
     expect(end('countdown').taking).toBeUndefined()
     expect(end('taken')).toMatchObject({ attacker: 'boris', defender: 'vera', last: { kind: 'taken', defender: 'anna' } })
     expect(end('taken').last!.cards).toHaveLength(4)
@@ -90,7 +90,10 @@ describe('what the pages claim', () => {
     expect(hand(g, 'you')).toContain('Hearts12')
   })
   it('still draws from whoever opened the attack after a bounce, then to the left', () => {
-    const g = end('bouncedraw')
+    let g = end('bounced')
+    const boris: [Card, Card][] = [['Spades12', 'Spades9'], ['Diamonds13', 'Diamonds9'], ['Clubs11', 'Clubs9']]
+    for (const [card, target] of boris) g = play(g, 'boris', { type: 'defend', bout: g.bout, card, target })
+    for (const id of ['you', 'anna', 'vera']) g = play(g, id, { type: 'done', bout: g.bout, ranks: 4, defender: 'boris' })
     expect(g).toMatchObject({ attacker: 'boris', defender: 'vera' })
     const drawn: [string, Card][] = [['vera', 'Spades6'], ['you', 'Diamonds8'], ['anna', 'Spades4'], ['boris', 'Diamonds5']]
     for (const [id, card] of drawn) expect(hand(g, id)).toContain(card)
@@ -99,7 +102,7 @@ describe('what the pages claim', () => {
     expect(you(positions(at('enough'))[1]!).bounces.get('Spades11')).toEqual(['anna'])
   })
   it('carries the turn on after a bounce to the right, and skips you', () => {
-    expect(end('right').table.at(-1)).toMatchObject({ bouncedTo: 'vera', bouncedRight: true })
+    expect(end('right').table.at(-1)).toMatchObject({ bouncedTo: 'vera', bouncedRight: true, defence: 'Diamonds11' })
     expect(end('skipped')).toMatchObject({ attacker: 'anna', defender: 'boris', last: { skipped: ['you'] } })
   })
   it('has Anna attack again with two players if she beats the bounce, and you if she takes it', () => {
