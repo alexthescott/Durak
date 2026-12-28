@@ -1,5 +1,3 @@
-import '@fontsource-variable/podkova'
-import './style.css'
 import { LEVELS, SPEEDS, asLevel, asSpeed } from '../engine/bot'
 import { cardName, rankShort, rankOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
@@ -7,7 +5,6 @@ import { MAX_PLAYERS, MIN_PLAYERS, swapCard, tableRanks, unbeaten } from '../eng
 import { optionsFor } from '../engine/view'
 import type { TablePair } from '../engine/game'
 import type { GameView, Options } from '../engine/view'
-import { CODE_LENGTH, cleanCode, isCode, typedCode } from '../net/crypto'
 import { HostRoom } from '../net/host'
 import type { GuestRoom } from '../net/guest'
 import type { MemberView, Room } from '../net/protocol'
@@ -15,13 +12,17 @@ import { REACTIONS } from '../net/reactions'
 import type { Reaction } from '../net/reactions'
 import { DECKS, DECK_IDS, THEMES, THEME_IDS, asDeck, asTheme } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
-import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, lastRoom, resumeHost, wasSeated } from '../net/session'
+import { wasSeated } from '../net/keys'
+import { loadRelay } from '../net/relay'
+import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, lastRoom, resumeHost } from '../net/session'
 import { CARD_FONT } from './art'
 import { chooser, closeOrphan } from './chooser'
 import { deckPicture } from './decks'
 import { allowSound, canShare, isOn, keepAwake, nudge, setPref, share } from './device'
 import type { Pref } from './device'
 import { h, render } from './dom'
+import { HOME, codeInUrl, openHome, savedName, showOpening, toast, whenHomeOpens } from './home'
+import type { Door } from './home'
 import { factsFor } from './facts'
 import { deckTag, followView, gameRole, seatTag, showLabels } from './labels'
 import type { Screen } from './layout'
@@ -66,15 +67,6 @@ let dealtBefore = false
 
 // --- Small pieces -------------------------------------------------------------------------------
 
-let toastTimer = 0
-function toast(message: string): void {
-  const el = $('toast')
-  el.textContent = message
-  el.classList.add('show')
-  clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => el.classList.remove('show'), 2600)
-}
-
 /** Tells screen readers what happened. The element stays put, because they only notice changes to it. */
 function speak(...lines: (string | false)[]): void {
   const said = lines.filter(Boolean).map((l) => (/[.?!]$/.test(l as string) ? l : `${l}.`)).join(' ')
@@ -82,14 +74,6 @@ function speak(...lines: (string | false)[]): void {
   if (el.textContent !== said) el.textContent = said
 }
 
-const savedName = (): string => localStorage.getItem('durak:name') ?? ''
-const codeInUrl = (): string => {
-  // Spaces and the like arrive escaped. They aren't part of a code, and a broken link must not stop the page.
-  const code = cleanCode(location.hash.slice(1).replace(/%[0-9a-f]{0,2}/gi, ''))
-  return isCode(code) ? code : ''
-}
-/** Where the game is. Invites have addresses of their own below it, one for each table, so chat apps can show the right picture. */
-const HOME = location.pathname.replace(/(invite\/\w+\/)?(index\.html)?$/, '')
 const invitePath = (code: string): string => `${HOME}${room?.view ? `invite/${room.view.theme}/` : ''}#${code}`
 const inviteLink = (code: string): string => location.origin + invitePath(code)
 /** Keeps the address an invite to this room at this table, for people who copy it from there. */
@@ -223,87 +207,39 @@ function showHome(message = ''): void {
   render(labels)
   clearReactions()
   applyTheme('classic')
-  const invited = codeInUrl()
+  openHome(door, message)
+}
 
-  const name = h('input', {
-    id: 'name', maxlength: 16, required: true, autocomplete: 'nickname', value: savedName(),
-  })
-  const code = h('input', {
-    id: 'code', class: 'code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false',
-    placeholder: 'Room code', 'aria-label': 'Room code',
-  })
-  const named = (): string | null => {
-    if (!name.value.trim()) {
-      // Browsers accept spaces as a name, and would not show a message.
-      name.value = ''
-      name.reportValidity()
-      name.focus()
-      return null
-    }
-    localStorage.setItem('durak:name', name.value.trim())
-    return name.value.trim()
-  }
-  const join = (to: string) => {
-    const who = named()
-    if (who) void enter(() => joinRoom(to, who, promoted), to)
-  }
-  const host = () => {
-    const who = named()
-    const last = (what: string) => localStorage.getItem(`durak:${what}`)
-    if (who) {
-      void enter(() => hostRoom(who, {
-        theme: asTheme(last('theme')), deck: asDeck(last('deck')), level: asLevel(last('level')), speed: asSpeed(last('speed')),
-      }))
-    }
-  }
-
-  const nameField = h('label', { class: 'field' }, h('span', {}, 'Your name'), name)
-  const actions = invited
-    ? h('form', { onsubmit: (e) => { e.preventDefault(); join(invited) } },
-        h('p', { class: 'invite' }, 'You are invited to room ', h('strong', {}, invited), '.'),
-        nameField,
-        h('button', { class: 'primary', type: 'submit' }, 'Join the game'),
-        h('button', { class: 'quiet', type: 'button', onclick: () => { history.replaceState(null, '', HOME); showHome() } },
-          'Host or join another room'),
-      )
-    : h('div', {},
-        h('form', { onsubmit: (e) => { e.preventDefault(); host() } },
-          nameField,
-          h('button', { class: 'primary', type: 'submit' }, 'Host a game'),
-        ),
-        h('form', {
-          class: 'join',
-          onsubmit: (e) => {
-            e.preventDefault()
-            const typed = typedCode(code.value)
-            if (typed) join(typed)
-            else toast(`Room codes have ${CODE_LENGTH} letters and numbers`)
-          },
-        }, code, h('button', { type: 'submit' }, 'Join')),
-      )
-
-  const home = h('section', { class: 'home' },
-    h('h1', {}, 'Durak'),
-    h('p', { class: 'lede' }, 'A card game for two to six people. The last one holding cards is the fool.'),
-    message && h('p', { class: 'notice', role: 'alert' }, message),
-    actions,
-    h('button', { id: 'rules', class: 'quiet', type: 'button', onclick: showLesson }, 'How to play'),
-  )
-  render(ui, home)
-  // After the form, which decides what there is room for above it.
+/** Comes after the form, which decides what there is room for above it. */
+function layTableBehindHome(): void {
   table.showHome()
+  table.expect(asTheme(localStorage.getItem('durak:theme')))
   fitHome.disconnect()
-  fitHome.observe(home)
+  // Someone in a hurry may have left it by now.
+  const home = document.querySelector('.home')
+  if (home) fitHome.observe(home)
 }
 
 /** The form can still change height, like when its typeface arrives. */
 const fitHome = new ResizeObserver(() => table.fitHome())
 
+/** What the front page leads to. */
+const door: Door = {
+  join: (code, name) => void enter(() => joinRoom(code, name, promoted), code),
+  host: (name) => {
+    const last = (what: string) => localStorage.getItem(`durak:${what}`)
+    void enter(() => hostRoom(name, {
+      theme: asTheme(last('theme')), deck: asDeck(last('deck')), level: asLevel(last('level')), speed: asSpeed(last('speed')),
+    }))
+  },
+  learn: () => showLesson(),
+}
+
 // --- Rooms --------------------------------------------------------------------------------------
 
 async function enter(open: () => Promise<Room | null>, code = ''): Promise<void> {
   render(labels)
-  render(ui, h('section', { class: 'panel' }, h('p', { class: 'big' }, code ? `Joining room ${code}` : 'Opening a room')))
+  showOpening(code)
   let opened: Room | null
   try {
     opened = await open()
@@ -933,18 +869,20 @@ function playBehindLesson(game: GameView | undefined): void {
 
 // --- Start --------------------------------------------------------------------------------------
 
-async function start(): Promise<void> {
+/** `waiting` says that the front page is there already, with a table yet to come behind it. */
+export async function start(waiting: boolean): Promise<Door | null> {
   // Card faces are painted once, so the typeface has to be there first.
   await document.fonts.load(`700 80px ${CARD_FONT}`, rankShort(12)).catch(() => {})
   try {
-    table = new TableScene($<HTMLCanvasElement>('table'))
+    table = new TableScene($<HTMLCanvasElement>('table'), waiting)
   } catch (err) {
     console.error(err)
     render(ui, h('section', { class: 'home' }, h('h1', {}, 'Durak'),
       h('p', { class: 'lede' }, 'This game needs WebGL, which this browser has turned off. Try another browser, or turn on hardware acceleration.')))
-    return
+    return null
   }
   playAtTable()
+  whenHomeOpens(layTableBehindHome)
   table.onView = () => {
     followView()
     followReactions()
@@ -980,7 +918,11 @@ async function start(): Promise<void> {
   dialog.addEventListener('click', (e) => { if (pressedBeside && beside(e)) dialog.close() })
   // Browsers stay silent until the player has touched the page.
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, allowSound)
-  if (isOn('sounds') || isOn('nudge')) void loadRecordings()
+  // Nobody needs these before the table is there, so they don't compete with it.
+  void table.ready().then(() => {
+    void loadRelay()
+    if (isOn('sounds') || isOn('nudge')) void loadRecordings()
+  })
   everySecond(() => {
     room?.tick()
     if (room && !room.view) update()
@@ -994,6 +936,10 @@ async function start(): Promise<void> {
   })
 
   forgetOldRooms()
+  if (waiting) {
+    layTableBehindHome()
+    return door
+  }
   const invited = codeInUrl()
   const code = invited || (await lastRoom())
   if (code && (!invited || wasSeated(code))) {
@@ -1003,6 +949,5 @@ async function start(): Promise<void> {
     if (resumed) await enter(async () => resumed)
     else showHome()
   } else showHome()
+  return door
 }
-
-void start()

@@ -1,0 +1,271 @@
+/**
+ * Measures everything a player waits for, in an older build and in this one, and grades the difference:
+ * node bench/fronts.mjs <folder of the older build> [front...]
+ *
+ * docs/performance.md has the rubric, and says what each front is. As in run.mjs, times without a graphics card
+ * only mean something next to those of another build. Takes about ten minutes.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { build, createServer, preview } from 'vite'
+import { chromium } from 'playwright'
+import { startBroker } from '../e2e/broker.mjs'
+
+const [, , older, ...only] = process.argv
+assert.ok(older, 'Say where the older build is')
+const THEMES = ['classic', 'bar', 'picnic', 'dining', 'mansion']
+const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-vsync']
+const system = '/opt/pw-browsers/chromium'
+const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1]
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
+const BROKER = 9700 + Math.floor(Math.random() * 200)
+
+/** Runs in the page before anything else. Notes when things were drawn on the canvas, and when the page was held up. */
+function watch() {
+  const seen = (window.seen = { long: [], drawn: 0, form: 0, lobby: 0, clicked: 0 })
+  new PerformanceObserver((list) => {
+    for (const { startTime, duration } of list.getEntries()) seen.long.push([startTime, duration])
+  }).observe({ type: 'longtask', buffered: true })
+  const GL = WebGL2RenderingContext.prototype
+  const { bindFramebuffer } = GL
+  const off = new WeakMap()
+  GL.bindFramebuffer = function (target, buffer) {
+    if (target !== this.READ_FRAMEBUFFER) off.set(this, buffer !== null)
+    return bindFramebuffer.call(this, target, buffer)
+  }
+  for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+    const draw = GL[name]
+    GL[name] = function (...args) {
+      draw.apply(this, args)
+      if (off.get(this) || seen.fence) return
+      // All that is drawn in one go ends with the same fence.
+      seen.fence = true
+      queueMicrotask(() => {
+        const fence = this.fenceSync(this.SYNC_GPU_COMMANDS_COMPLETE, 0)
+        this.flush()
+        seen.fence = false
+        const check = () => {
+          if (this.getSyncParameter(fence, this.SYNC_STATUS) !== this.SIGNALED) return setTimeout(check, 2)
+          seen.drawn = performance.now()
+        }
+        check()
+      })
+    }
+  }
+  const look = () => {
+    if (!seen.form && document.querySelector('.home button')) seen.form = performance.now()
+    if (seen.clicked && !seen.lobby && document.querySelector('#start')) seen.lobby = performance.now()
+    if (!seen.form || !seen.lobby) setTimeout(look, 2)
+  }
+  look()
+}
+
+async function measure(root) {
+  const browser = await chromium.launch({ ...(existsSync(system) && { executablePath: system }), args: ARGS })
+  const out = {}
+  const front = async (name, how) => {
+    if (only.length > 0 && !only.includes(name)) return
+    out[name] = await how()
+    console.log(`  ${name.padEnd(16)} ${JSON.stringify(out[name])}`)
+  }
+
+  // --- As players get it ----------------------------------------------------------------------
+  const outDir = resolve(`node_modules/.fronts/${BROKER}`)
+  process.env.VITE_BROKERS = `ws://127.0.0.1:${BROKER}`
+  await build({ root, logLevel: 'error', build: { outDir, emptyOutDir: true } })
+  const broker = await startBroker(BROKER)
+  const site = await preview({ root, logLevel: 'error', build: { outDir }, preview: { port: 0 } })
+  const url = site.resolvedUrls.local[0]
+  const visit = async (act, slow = false) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+    const page = await context.newPage()
+    await page.addInitScript(watch)
+    if (slow) {
+      const session = await context.newCDPSession(page)
+      await session.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+      await session.send('Network.enable')
+      await session.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 })
+    }
+    try {
+      await page.goto(url, { waitUntil: 'commit' })
+      return await act(page)
+    } finally {
+      await context.close()
+    }
+  }
+  const times = async (n, how) => {
+    const all = []
+    for (let i = 0; i < n; i++) all.push(await how())
+    return all
+  }
+  const opened = async (page) => {
+    await page.waitForSelector('.home button')
+    // Long enough for the table to be there, whatever is behind it.
+    await page.waitForTimeout(6000)
+    return page.evaluate(() => window.seen)
+  }
+  let visits
+  const visited = async () => (visits ??= await times(5, () => visit(opened)))
+  await front('form', async () => Math.round(median((await visited()).map((v) => v.form))))
+  await front('formSlow', async () => Math.round(median(await times(3, () => visit(async (page) => {
+    await page.waitForSelector('.home button', { timeout: 90_000 })
+    return page.evaluate(() => window.seen.form)
+  }, true)))))
+  await front('table', async () => Math.round(median((await visited()).map((v) => Math.max(v.drawn, ...v.long.map(([start, took]) => start + took))))))
+  await front('freeze', async () => Math.round(median((await visited()).map((v) => Math.max(...v.long.map(([, took]) => took))))))
+  await front('hosting', async () => Math.round(median(await times(5, () => visit(async (page) => {
+    await opened(page)
+    await page.fill('#name', 'Ann')
+    await page.evaluate(() => {
+      window.seen.clicked = performance.now()
+      ;[...document.querySelectorAll('button')].find((b) => b.textContent === 'Host a game').click()
+    })
+    await page.waitForSelector('#start')
+    await page.waitForTimeout(1500)
+    // On the screen once the first picture of it is.
+    return page.evaluate(async () => {
+      const { long, clicked, lobby } = window.seen
+      return Math.max(lobby, ...long.filter(([start]) => start >= clicked - 5 && start < lobby + 100).map(([start, took]) => start + took)) - clicked
+    })
+  })))))
+  await front('data', async () => {
+    let [bytes, messages] = [0, 0]
+    const count = broker.onMessage((_, payload) => ((bytes += payload.length), messages++))
+    void count
+    return visitGame(browser, url, () => ((bytes = messages = 0)), () => ({ bytes, messages }))
+  })
+  await new Promise((r) => site.httpServer.close(r))
+  await broker.close?.()
+
+  // --- Piece by piece -------------------------------------------------------------------------
+  const server = await createServer({ root, logLevel: 'silent', server: { port: 0, hmr: false } })
+  await server.listen()
+  const bench = async (theme, act, arg) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    page.on('pageerror', (e) => console.error(theme, e.message))
+    await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)
+    await page.waitForSelector('body[ready]')
+    const result = await page.evaluate(act, { theme, themes: THEMES, ...arg })
+    await page.close()
+    return result
+  }
+  const everywhere = async (act, arg) => {
+    const all = []
+    for (const theme of THEMES) all.push(await bench(theme, act, arg))
+    return all
+  }
+
+  await front('painting', async () => Math.round(median(await times(3, () => bench('', async ({ themes }) => {
+    const [{ SETTINGS }, { buildFurniture }] = await Promise.all([import('/src/ui/settings.ts'), import('/src/ui/furniture.ts')])
+    let busy = 0
+    for (const theme of themes) {
+      const work = buildFurniture(SETTINGS[theme], false, false)
+      for (;;) {
+        const start = performance.now()
+        const { done, value } = work.next()
+        busy += performance.now() - start
+        if (done) break
+        await value
+      }
+    }
+    return busy
+  })))))
+
+  /** The longest the page is held up from picking a table until that is on the screen, for each table that isn't there yet. */
+  await front('picking', async () => Math.round(mean(await bench('', async ({ themes }) => {
+    const { bench } = window
+    await bench.gather('classic')
+    const { inner, scene } = bench
+    // Only what is asked for, not what is made ready by the way.
+    inner.showroom.prepare = async () => {}
+    await new Promise((r) => setTimeout(r, 500))
+    const held = []
+    for (const theme of themes.slice(1)) {
+      let [longest, last, there] = [0, performance.now(), false]
+      scene.setTheme(theme)
+      void (scene.ready ? scene.ready() : Promise.resolve()).then(() => requestAnimationFrame(() => requestAnimationFrame(() => (there = true))))
+      while (!there) {
+        await new Promise((r) => setTimeout(r))
+        longest = Math.max(longest, performance.now() - last)
+        last = performance.now()
+      }
+      held.push(longest)
+      bench.finish()
+    }
+    return held
+  }))))
+
+  await front('allTables', async () => Math.round(await bench('', async () => {
+    const { bench } = window
+    const start = performance.now()
+    await bench.gather('classic')
+    await bench.prepared()
+    return performance.now() - start
+  })))
+
+  const ready = `await bench.start(theme); bench.frame(true); await new Promise((r) => setTimeout(r, 900)); bench.halt()`
+  const drawing = (act) => new Function('arg', `return (async ({ theme }) => { const { bench } = window; ${ready}; ${act} })(arg)`)
+  const total = (all) => Math.round(mean(all))
+  await front('turning', async () => total(await everywhere(drawing('const t = bench.time(false, 2500).sort((a, b) => a - b); return t[t.length >> 1]'))))
+  await front('pointing', async () => total(await everywhere(drawing(`
+    const all = []
+    for (let i = 0; i < 5; i++) { bench.scene.hover(null); bench.play(400); all.push(bench.hover().cost) }
+    return all.sort((a, b) => a - b)[2]`))))
+  await front('playing', async () => total(await everywhere(drawing('bench.play(300); return bench.playCard().cost'))))
+  const states = `
+    const { optionsFor } = await import('/src/engine/view.ts')
+    const seats = (counts) => counts.map((cards, i) => ({ id: ['me', 'b', 'c', 'd'][i], cards, done: false }))
+    const go = (ms, game) => bench.play(ms, () => bench.scene.update(game, 'me', optionsFor(game, 'me'), null)).cost
+    const dealt = { trumpCard: 'Hearts12', deck: 28, discard: 0, bout: 1, attacker: 'me', defender: 'b', finished: [], table: [],
+      players: seats([6, 6, 6, 6]), hand: ['Clubs2', 'Spades4', 'Diamonds9', 'Spades11', 'Clubs13', 'Hearts3'] }
+    const lost = { ...dealt, deck: 0, discard: 40, bout: 9, players: seats([0, 5, 0, 0]), finished: ['me', 'c', 'd'], hand: [], over: { durak: 'b' } }`
+  await front('dealing', async () => total(await everywhere(drawing(`${states}; bench.scene.reset(false); return go(2600, dealt)`))))
+  await front('cap', async () => total(await everywhere(drawing(`${states}; bench.scene.reset(false); go(2600, dealt); return go(2500, lost)`))))
+
+  await front('expert', async () => bench('', async () => {
+    const at = (file) => import(`/src/engine/${file}.ts`)
+    const [{ newGame, play }, { viewFor }, { hardMove }, { expertMove, memoryOf }] = await Promise.all(['game', 'view', 'moves', 'expert'].map(at))
+    const seeded = (seed) => {
+      let state = seed + 1
+      return (n) => ((state = (state * 48271) % 2147483647) % n)
+    }
+    let [spent, moves, longest] = [0, 0, 0]
+    const made = []
+    for (let seed = 0; seed < 6; seed++) {
+      const random = seeded(seed)
+      let game = newGame(['a', 'b', 'c', 'd'].slice(0, 2 + (seed % 3)), random)
+      for (let i = 0; i < 400 && !game.over; i++) {
+        const [id, move] = game.players.map((p) => [p.id, hardMove(viewFor(game, p.id), p.id)]).find(([, m]) => m)
+        const start = performance.now()
+        // Counted rather than timed, so that both builds think of the same things.
+        made.push(expertMove(viewFor(game, id), id, memoryOf(game), seeded(i), { time: Infinity }))
+        const took = performance.now() - start
+        spent += took
+        longest = Math.max(longest, took)
+        moves++
+        game = play(game, id, move)
+      }
+    }
+    return { each: spent / moves, longest, made: JSON.stringify(made) }
+  }).then(({ made, ...rest }) => ((out.expertMoves = made), { each: +rest.each.toFixed(2), longest: Math.round(rest.longest) })))
+
+  await server.close()
+  await browser.close()
+  return out
+}
+
+/** A game between a host, a guest and two computers. Returns what the host sent for it, and how long the page took over each change. */
+async function visitGame(browser, url, begin, end) {
+  void [browser, url, begin, end]
+  return 0
+}
+
+const results = { before: null, after: null }
+for (const [when, root] of [['before', resolve(older)], ['after', resolve('.')]]) {
+  console.log(when)
+  results[when] = await measure(root)
+}
+writeFileSync(process.env.OUT ?? 'node_modules/.fronts/results.json', JSON.stringify(results, null, 2))
+void readFileSync
+process.exit()

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { botMove } from '../src/engine/bot'
-import { cleanCode, isCode, loadIdentity, newCode, newIdentity, roomSecret, typedCode } from '../src/net/crypto'
+import { cleanCode, isCode, loadIdentity, newCode, newIdentity, open, openBytes, roomSecret, seal, typedCode } from '../src/net/crypto'
 import type { RoomSecret } from '../src/net/crypto'
 import { GuestRoom } from '../src/net/guest'
 import { HostRoom, STALLED_AFTER, TAKE_COUNTDOWN, TAKE_GRACE, newRoom } from '../src/net/host'
@@ -12,12 +12,12 @@ import type { Relay } from '../src/net/relay'
 
 /** An in-memory relay that can lose, repeat and reorder messages like the real ones may. */
 class Wire {
-  subs: { relay: FakeRelay; topic: string; cb: (p: string) => void }[] = []
-  log: string[] = []
+  subs: { relay: FakeRelay; topic: string; cb: (p: string | Uint8Array) => void }[] = []
+  log: (string | Uint8Array)[] = []
   loss = 0
   messy = false
   inFlight = 0
-  deliver(topic: string, payload: string): void {
+  deliver(topic: string, payload: string | Uint8Array): void {
     this.log.push(payload)
     for (const s of this.subs) {
       if (s.topic !== topic || !s.relay.up || Math.random() < this.loss) continue
@@ -35,10 +35,10 @@ class FakeRelay implements Relay {
   up = true
   listeners: (() => void)[] = []
   constructor(private wire: Wire) {}
-  subscribe(topic: string, cb: (p: string) => void) {
+  subscribe(topic: string, cb: (p: string | Uint8Array) => void) {
     this.wire.subs.push({ relay: this, topic, cb })
   }
-  publish(topic: string, payload: string) {
+  publish(topic: string, payload: string | Uint8Array) {
     if (this.up) this.wire.deliver(topic, payload)
   }
   connected() {
@@ -79,6 +79,16 @@ for (const name of ['encrypt', 'decrypt', 'digest', 'importKey', 'deriveKey'] as
       }
     },
   })
+}
+// So does compression.
+const { arrayBuffer } = Response.prototype
+Response.prototype.arrayBuffer = async function () {
+  encrypting++
+  try {
+    return await arrayBuffer.call(this)
+  } finally {
+    encrypting--
+  }
 }
 const settle = async () => {
   for (let quiet = 0; quiet < 3; ) {
@@ -164,18 +174,53 @@ describe('rooms', () => {
     expect(a.guest.view!.game!.hand).toHaveLength(6)
     expect(a.guest.view!.game!.hand).not.toEqual(b.guest.view!.game!.hand)
     // With its quotes: three letters alone do turn up in encrypted text by chance.
-    expect(wire.log.join()).not.toMatch(/Hearts|Spades|"Ann"/)
+    const text = (bytes: Uint8Array) => Buffer.from(bytes).toString('latin1')
+    expect(wire.log.map((p) => (typeof p === 'string' ? p : text(p))).join()).not.toMatch(/Hearts|Spades|"Ann"/)
     // Even with the room code, Ben can only open the outer layer of what Ann is sent.
-    const { open } = await import('../src/net/crypto')
-    let opened = 0
+    const topic = `${secret.topic}/${a.guest.me}`
+    const opened = { text: 0, packed: 0 }
     for (const payload of wire.log) {
-      const outer = await open(secret.key, payload, `${secret.topic}/${a.guest.me}`).catch(() => null)
-      if (!outer) continue
-      opened++
-      expect(JSON.stringify(outer)).not.toMatch(/Hearts|Spades/)
-      expect(outer).toHaveProperty('box')
+      const outer = typeof payload === 'string'
+        ? JSON.stringify(await open(secret.key, payload, topic).catch(() => null))
+        : text(await openBytes(secret.key, Uint8Array.from(payload.subarray(1)), topic).catch(() => new Uint8Array()))
+      if (!outer || outer === 'null') continue
+      expect(outer).not.toMatch(/Hearts|Spades/)
+      if (typeof payload === 'string') expect(JSON.parse(outer)).toHaveProperty('box')
+      else {
+        // After the key of the host comes the box, which is as random as anything sealed.
+        const { gzipSync } = await import('node:zlib')
+        expect(gzipSync(Buffer.from(outer.slice(65), 'latin1')).length).toBeGreaterThan(outer.length - 65)
+      }
+      opened[typeof payload === 'string' ? 'text' : 'packed']++
     }
-    expect(opened).toBeGreaterThan(0)
+    expect(opened.packed).toBeGreaterThan(0)
+  })
+
+  it('talks to someone whose page is older the way they are used to', async () => {
+    const { host } = await makeHost()
+    const relay = new FakeRelay(wire)
+    const sent: Promise<void>[] = []
+    /** Older pages don't say that they can read packed messages, because they can't. */
+    relay.publish = (topic, payload) => {
+      sent.push((async () => {
+        const { packs: _, ...old } = await open(secret.key, payload as string, topic) as { packs?: true }
+        wire.deliver(topic, await seal(secret.key, old, topic))
+      })())
+    }
+    const guest = new GuestRoom(code, 'Ann', secret, await loadIdentity(await newIdentity()), relay, now)
+    // Nor do they notice that others can.
+    Object.assign((guest as unknown as { channel: object }).channel, { packs: { has: () => false, add: () => {} } })
+    const newer = await makeGuest('Ben')
+    const heard = { [guest.me]: new Set<string>(), [newer.guest.me]: new Set<string>() }
+    for (const id of Object.keys(heard)) wire.subs.push({ relay, topic: `${secret.topic}/${id}`, cb: (p) => heard[id]!.add(typeof p) })
+    await settle()
+    await Promise.all(sent)
+    await settle()
+    host.start()
+    await settle()
+    expect(guest.view!.game!.hand).toHaveLength(6)
+    expect([...heard[guest.me]!]).toEqual(['string'])
+    expect([...heard[newer.guest.me]!]).toContain('object')
   })
 
   it('reports illegal moves only to the person who made them', async () => {

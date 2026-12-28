@@ -59,6 +59,9 @@ export async function roomSecret(code: string): Promise<RoomSecret> {
   }
 }
 
+/** Random bytes at the start of everything that is sealed. */
+export const IV = 12
+
 const EC = { name: 'ECDH', namedCurve: 'P-256' }
 
 /** A person in a room. The id is a fingerprint of the public key, so it can't be claimed by others. */
@@ -98,27 +101,23 @@ export async function sharedKey(me: Identity, theirPub: string): Promise<CryptoK
 }
 
 /** `context` must match when opening; it pins a message to the topic it was sent on. */
-export async function seal(key: CryptoKey, value: unknown, context: string): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const body = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv, additionalData: te.encode(context) },
-      key,
-      te.encode(JSON.stringify(value)),
-    ),
-  )
-  const out = new Uint8Array(12 + body.length)
+export async function sealBytes(key: CryptoKey, plain: Uint8Array<ArrayBuffer>, context: string): Promise<Uint8Array<ArrayBuffer>> {
+  const iv = crypto.getRandomValues(new Uint8Array(IV))
+  const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(context) }, key, plain))
+  const out = new Uint8Array(IV + body.length)
   out.set(iv)
-  out.set(body, 12)
-  return toBase64(out)
+  out.set(body, IV)
+  return out
 }
 
-export async function open(key: CryptoKey, sealed: string, context: string): Promise<unknown> {
-  const bytes = fromBase64(sealed)
-  const plain = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: te.encode(context) },
-    key,
-    bytes.slice(12),
-  )
-  return JSON.parse(td.decode(plain))
+export async function openBytes(key: CryptoKey, sealed: Uint8Array<ArrayBuffer>, context: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: sealed.slice(0, IV), additionalData: te.encode(context) }, key, sealed.slice(IV),
+  ))
 }
+
+/** The same as text. */
+export const seal = async (key: CryptoKey, value: unknown, context: string): Promise<string> =>
+  toBase64(await sealBytes(key, te.encode(JSON.stringify(value)), context))
+export const open = async (key: CryptoKey, sealed: string, context: string): Promise<unknown> =>
+  JSON.parse(td.decode(await openBytes(key, fromBase64(sealed), context)))

@@ -24,9 +24,9 @@ for (const theme of themes) {
   page.on('pageerror', (e) => console.error(theme, e.message))
   await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)
   await page.waitForSelector('body[ready]')
-  const r = await page.evaluate((theme) => {
+  const r = await page.evaluate(async (theme) => {
     const { bench } = window
-    bench.start(theme)
+    await bench.start(theme)
     bench.frame(true)
     const full = Math.min(...bench.time(false, 500))
     const flat = Math.min(...bench.timeFlat(500))

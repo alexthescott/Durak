@@ -83,7 +83,7 @@ export function glass({ clear = 0.04, edge = 0.5, shine = 2.6, color = '#8d9c9e'
 /** A drink. Light comes through the middle; towards the sides there is more of it to look through. */
 export function liquid(deep: string, glow: number, options: MeshPhysicalMaterialParameters): MeshPhysicalMaterial {
   const m = new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05, ...options })
-  const { r, g, b } = new Color(deep)
+  const [r, g, b] = new Color(deep).toArray().map((v) => Number(v.toFixed(4)))
   m.onBeforeCompile = (shader) => {
     shader.uniforms.deep = { value: new Vector4(r, g, b, glow) }
     shader.fragmentShader = `uniform vec4 deep;\n${shader.fragmentShader}`.replace(

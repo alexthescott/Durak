@@ -32,7 +32,7 @@ for (const theme of themes) {
   results[theme] = await page.evaluate(async ([theme, IDLE]) => {
     const { bench } = window
     const t = performance.now()
-    bench.start(theme)
+    await bench.start(theme)
     bench.frame(true)
     bench.finish()
     const start = performance.now() - t

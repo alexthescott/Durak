@@ -1,5 +1,6 @@
-import { fingerprint, open, seal, sharedKey } from './crypto'
+import { IV, fingerprint, fromBase64, open, openBytes, seal, sealBytes, sharedKey, toBase64 } from './crypto'
 import type { Identity, RoomSecret } from './crypto'
+import { CAN_PACK, pack, unpack } from './pack'
 import type { Relay } from './relay'
 import type { Level, Speed } from '../engine/bot'
 import type { Action, Game } from '../engine/game'
@@ -159,6 +160,10 @@ export type RoomStatus =
   /** This browser was hosting, and someone else is now. */
   | 'handed'
 
+/**
+ * How messages were wrapped before they were packed: as text in text. Everyone can still read it, and it is how two people
+ * begin, because a page that was opened before an update understands nothing else.
+ */
 interface Envelope {
   id: string
   pub: string
@@ -166,7 +171,16 @@ interface Envelope {
   body?: unknown
   /** Readable by one person. */
   box?: string
+  /** Whoever sent this can read packed messages. */
+  packs?: true
 }
+
+/**
+ * A packed message is this byte, which text never starts with, and then sealed for the room: the key of the sender, whether
+ * the rest is sealed again for one person, and the rest.
+ */
+const PACKED = 0
+const PUB = 65
 
 export interface Received {
   from: string
@@ -185,6 +199,8 @@ const MISDIRECTED = Symbol('misdirected')
 export class Channel {
   private seen = new Set<string>()
   private keys = new Map<string, Promise<CryptoKey>>()
+  /** Everyone who is known to read packed messages, by public key. */
+  private packs = new Set<string>()
   private inbox: Promise<void> = Promise.resolve()
   private outbox: Promise<void> = Promise.resolve()
   /** Someone sent a message sealed for a different host. The sender is only a claim. */
@@ -211,7 +227,10 @@ export class Channel {
   }
 
   send(topic: string, body: unknown, toPub?: string): void {
-    this.post(topic, async () => ({ pub: this.me.pub, ...(toPub ? { box: await this.box(topic, body, toPub) } : { body }) }))
+    this.post(topic, async () => {
+      if (toPub && this.packs.has(toPub)) return this.wrap(topic, body, toPub)
+      return this.envelope(topic, { pub: this.me.pub, ...(toPub ? { box: await this.box(topic, body, toPub) } : { body }) })
+    })
   }
 
   /** Seals a message for one person, to be sent later or by someone else. */
@@ -221,16 +240,30 @@ export class Channel {
 
   /** Passes on a message that someone else sealed. */
   forward(topic: string, pub: string, box: string): void {
-    this.post(topic, async () => ({ pub, box }))
+    this.post(topic, () => this.envelope(topic, { pub, box }))
   }
 
-  private post(topic: string, make: () => Promise<Omit<Envelope, 'id'>>): void {
+  private envelope(topic: string, rest: Omit<Envelope, 'id'>): Promise<string> {
+    const envelope: Envelope = { id: crypto.randomUUID(), ...rest, ...(CAN_PACK && rest.pub === this.me.pub && { packs: true }) }
+    return seal(this.secret.key, envelope, topic)
+  }
+
+  private async wrap(topic: string, body: unknown, toPub: string): Promise<Uint8Array> {
+    const box = await sealBytes(await this.keyFor(toPub), await pack(body), topic)
+    const inner = new Uint8Array(PUB + box.length)
+    inner.set(fromBase64(this.me.pub))
+    inner.set(box, PUB)
+    const sealed = await sealBytes(this.secret.key, inner, topic)
+    const out = new Uint8Array(1 + sealed.length)
+    out[0] = PACKED
+    out.set(sealed, 1)
+    return out
+  }
+
+  private post(topic: string, make: () => Promise<string | Uint8Array>): void {
     // Chained so that messages leave in the order they were sent.
     this.outbox = this.outbox
-      .then(async () => {
-        const envelope: Envelope = { id: crypto.randomUUID(), ...(await make()) }
-        this.relay.publish(topic, await seal(this.secret.key, envelope, topic))
-      })
+      .then(async () => this.relay.publish(topic, await make()))
       .catch((err) => console.warn('Could not send', err))
   }
 
@@ -239,16 +272,41 @@ export class Channel {
     return this.outbox
   }
 
-  private async receive(topic: string, payload: string): Promise<Received | null> {
-    const envelope = (await open(this.secret.key, payload, topic)) as Envelope
-    if (envelope.pub === this.me.pub || this.seen.has(envelope.id)) return null
-    this.seen.add(envelope.id)
+  private isNew(id: string): boolean {
+    if (this.seen.has(id)) return false
+    this.seen.add(id)
     if (this.seen.size > 1000) this.seen.delete(this.seen.values().next().value!)
-    const from = await fingerprint(envelope.pub)
-    if (envelope.box === undefined) return { from, pub: envelope.pub, secure: false, body: envelope.body }
-    const key = await this.keyFor(envelope.pub)
-    const body = await open(key, envelope.box, topic).catch(() => MISDIRECTED)
-    if (body !== MISDIRECTED) return { from, pub: envelope.pub, secure: true, body }
+    return true
+  }
+
+  private async receive(topic: string, payload: string | Uint8Array): Promise<Received | null> {
+    if (typeof payload === 'string') return this.unfold(topic, payload)
+    if (payload[0] !== PACKED) return this.unfold(topic, new TextDecoder().decode(payload))
+    const sealed = Uint8Array.from(payload.subarray(1))
+    // The same message comes through every relay, and its random start tells it from any other.
+    const id = toBase64(sealed.subarray(0, IV))
+    if (this.seen.has(id)) return null
+    const inner = await openBytes(this.secret.key, sealed, topic)
+    if (!this.isNew(id)) return null
+    const pub = toBase64(inner.subarray(0, PUB))
+    if (pub === this.me.pub) return null
+    this.packs.add(pub)
+    return this.unseal(pub, async (key) => unpack(await openBytes(key, inner.slice(PUB), topic)))
+  }
+
+  private async unfold(topic: string, payload: string): Promise<Received | null> {
+    const envelope = (await open(this.secret.key, payload, topic)) as Envelope
+    const { id, pub, box, body } = envelope
+    if (pub === this.me.pub || !this.isNew(id)) return null
+    if (CAN_PACK && envelope.packs) this.packs.add(pub)
+    if (box === undefined) return { from: await fingerprint(pub), pub, secure: false, body }
+    return this.unseal(pub, (key) => open(key, box, topic))
+  }
+
+  private async unseal(pub: string, how: (key: CryptoKey) => Promise<unknown>): Promise<Received | null> {
+    const from = await fingerprint(pub)
+    const body = await how(await this.keyFor(pub)).catch(() => MISDIRECTED)
+    if (body !== MISDIRECTED) return { from, pub, secure: true, body }
     this.onMisdirected(from)
     return null
   }

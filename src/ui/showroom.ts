@@ -1,19 +1,21 @@
 /** Keeps every table that was built, and gets the others ready before anyone asks for them. */
 import type { Object3D } from 'three'
-import { THEME_IDS } from '../themes'
 import type { ThemeId } from '../themes'
 import { buildFurniture } from './furniture'
 import type { Furniture } from './furniture'
 import type { Picture } from './picture'
 import { SETTINGS } from './settings'
-import { inSpareTime, once, pause, spare } from './work'
+import { inSpareTime, once, pause } from './work'
 import type { Lazy } from './work'
 
 /**
- * After each thing it gets ready, the graphics card is left alone for this many times as long as that took.
+ * After each thing it gets ready ahead of time, the graphics card is left alone for this part of the time that took.
  * Everything else on the screen needs it too, other tabs included, and without a real one it is slow.
  */
-const REST = 3
+const REST = 0.5
+
+/** Which table, whether the screen is upright, and whether only the top is seen from close up. */
+export type Look = readonly [theme: ThemeId, portrait: boolean, closeUp: boolean]
 
 export class Showroom {
   private tables = new Map<string, Lazy<Furniture>>()
@@ -23,52 +25,60 @@ export class Showroom {
 
   constructor(private picture: Picture) {}
 
-  private table(theme: ThemeId, portrait: boolean, closeUp: boolean): { key: string; build: Lazy<Furniture> } {
-    const key = [theme, portrait, closeUp].join()
+  private table(look: Look): Lazy<Furniture> {
+    const key = look.join()
     let build = this.tables.get(key)
-    if (!build) this.tables.set(key, (build = once(() => buildFurniture(SETTINGS[theme], portrait, closeUp))))
-    return { key, build }
+    if (!build) this.tables.set(key, (build = once(() => buildFurniture(SETTINGS[look[0]], look[1], look[2]))))
+    return build
+  }
+
+  /** Whether it can be drawn without anything having to wait. */
+  has(look: Look): boolean {
+    return this.loaded.has(look.join())
   }
 
   /** A table to draw right away, whether it is ready or not. */
-  get(theme: ThemeId, portrait: boolean, closeUp: boolean): Furniture {
-    const { key, build } = this.table(theme, portrait, closeUp)
-    this.loaded.add(key)
-    return build()
+  get(look: Look): Furniture {
+    this.loaded.add(look.join())
+    return this.table(look)()
   }
 
-  /**
-   * Gets every table ready while nothing else is going on. `portrait` says how the screen is held, or
-   * null once nobody is choosing a table any more.
-   */
-  async prepare(portrait: () => boolean | null): Promise<void> {
+  /** Gets a table ready that somebody is waiting for. Returns whether it got there before `wanted` said no. */
+  async fetch(look: Look, wanted: () => boolean): Promise<boolean> {
+    if (this.has(look)) return true
+    const build = this.table(look)
+    for (const step of build.ahead()) {
+      await (step ?? pause(0))
+      if (!wanted()) return false
+    }
+    if (!(await this.picture.load(build().objects, wanted))) return false
+    this.loaded.add(look.join())
+    return true
+  }
+
+  /** Gets tables ready while nothing else is going on: whatever `wanted` lists, for as long as it does. */
+  async prepare(wanted: () => readonly Look[]): Promise<void> {
     if (this.preparing) return
     this.preparing = true
     try {
+      // The worker can paint them all meanwhile.
+      for (const look of wanted()) this.table(look).begin()
       for (;;) {
-        const upright = portrait()
-        if (upright === null) return
-        const next = THEME_IDS.map((theme) => this.table(theme, upright, false)).find(({ key }) => !this.loaded.has(key))
+        const next = wanted().find((look) => !this.has(look))
         if (!next) return
-        await this.prepareOne(next.key, next.build, () => portrait() === upright && !this.loaded.has(next.key))
+        await this.prepareOne(next, () => !this.has(next) && wanted().some((look) => look.join() === next.join()))
       }
     } finally {
       this.preparing = false
     }
   }
 
-  private async prepareOne(key: string, build: Lazy<Furniture>, wanted: () => boolean): Promise<void> {
+  private async prepareOne(look: Look, wanted: () => boolean): Promise<void> {
+    const build = this.table(look)
     if (!(await inSpareTime(build.ahead(), wanted))) return
     const { objects } = build()
-    for (const object of objects) {
-      await spare()
-      if (!wanted()) break
-      const start = performance.now()
-      await this.picture.load(object)
-      await pause((performance.now() - start) * REST)
-    }
-    if (wanted()) this.loaded.add(key)
-    else if (!this.loaded.has(key)) this.picture.unload(objects)
+    if (await this.picture.load(objects, wanted, (busy) => pause(busy * REST))) this.loaded.add(look.join())
+    else if (!this.has(look)) this.picture.unload(objects)
   }
 
   /** Frees the graphics card of every table but the one made of `inUse`. */

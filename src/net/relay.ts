@@ -1,10 +1,12 @@
-import mqtt from 'mqtt'
 import type { MqttClient } from 'mqtt'
 
-/** Carries opaque strings between browsers. Delivery may drop, repeat or reorder messages. */
+/** Only needed once there is a room, so it comes after everything else. */
+export const loadRelay = () => import('mqtt')
+
+/** Carries opaque messages between browsers. Delivery may drop, repeat or reorder messages. */
 export interface Relay {
-  subscribe(topic: string, onMessage: (payload: string) => void): void
-  publish(topic: string, payload: string): void
+  subscribe(topic: string, onMessage: (payload: string | Uint8Array) => void): void
+  publish(topic: string, payload: string | Uint8Array): void
   connected(): boolean
   onStatus(listener: () => void): void
   close(): void
@@ -23,11 +25,18 @@ const DEFAULT_BROKERS = [
 const BROKERS: string[] = import.meta.env.VITE_BROKERS?.split(',') ?? DEFAULT_BROKERS
 
 export class MqttRelay implements Relay {
-  private clients: MqttClient[]
-  private handlers = new Map<string, (payload: string) => void>()
+  private clients: MqttClient[] = []
+  private closed = false
+  private handlers = new Map<string, (payload: string | Uint8Array) => void>()
   private listeners: (() => void)[] = []
 
   constructor(urls: string[] = BROKERS) {
+    void this.connect(urls)
+  }
+
+  private async connect(urls: string[]): Promise<void> {
+    const { default: mqtt } = await loadRelay()
+    if (this.closed) return
     this.clients = urls.map((url) => {
       const client = mqtt.connect(url, {
         clean: true,
@@ -44,18 +53,18 @@ export class MqttRelay implements Relay {
       })
       client.on('close', notify)
       client.on('error', (err) => console.warn(`Relay ${url}: ${err.message}`))
-      client.on('message', (topic, payload) => this.handlers.get(topic)?.(payload.toString()))
+      client.on('message', (topic, payload) => this.handlers.get(topic)?.(payload))
       return client
     })
   }
 
-  subscribe(topic: string, onMessage: (payload: string) => void): void {
+  subscribe(topic: string, onMessage: (payload: string | Uint8Array) => void): void {
     this.handlers.set(topic, onMessage)
     for (const c of this.clients) if (c.connected) c.subscribe(topic)
   }
 
-  publish(topic: string, payload: string): void {
-    for (const c of this.clients) if (c.connected) c.publish(topic, payload)
+  publish(topic: string, payload: string | Uint8Array): void {
+    for (const c of this.clients) if (c.connected) c.publish(topic, payload as string)
   }
 
   connected(): boolean {
@@ -67,6 +76,7 @@ export class MqttRelay implements Relay {
   }
 
   close(): void {
+    this.closed = true
     this.listeners = []
     // Not forced, so a goodbye published just before this still goes out.
     for (const c of this.clients) c.end()

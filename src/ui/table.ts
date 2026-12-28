@@ -3,6 +3,7 @@ import type { MeshPhysicalMaterial } from 'three'
 import { suitOf } from '../engine/cards'
 import type { Card } from '../engine/cards'
 import type { GameView, Options } from '../engine/view'
+import { THEME_IDS } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
 import { FOV, TableCamera } from './camera'
 import { DESIGNS, backTexture, faceTexture } from './decks'
@@ -18,6 +19,7 @@ import { Picture } from './picture'
 import { SETTINGS } from './settings'
 import type { Setting } from './settings'
 import { Showroom } from './showroom'
+import type { Look } from './showroom'
 
 interface CardMesh {
   /** The printed front, and the position of the whole card. Backs and sides are drawn all together. */
@@ -100,10 +102,15 @@ export class TableScene {
   private changed: Patch[] = []
   /** The view or the furniture changed. Cards passing the lamp may glint, but mustn't glow. */
   private glowStale = true
+  /** Otherwise, the part of the screen in which anything changed since the glow was last worked out. */
+  private glowMissed = new Box2()
   /** How many cards were held up in front of what glows when that was last worked out. */
   private glowBehind = 0
   private frontGeometry = cardFrontGeometry()
+  /** The table that is wanted. Until it is ready, the one before it stays. */
   private theme: ThemeId = 'classic'
+  /** The table that is there. */
+  private shown: ThemeId = 'classic'
   private setting: Setting = SETTINGS.classic
   private back: BackId = this.setting.back
   private bodies = new InstancedMesh(cardBodyGeometry(), backMaterial(this.back), MAX_CARDS)
@@ -112,11 +119,20 @@ export class TableScene {
   /** Table, floor and everything lying about; replaced whole when the theme changes. */
   private furniture = new Group()
   private furnishedFor = ''
+  /** There is nothing to draw yet that belongs here: the first table is still on its way, or the one for another part of the game. */
+  private waiting = true
+  private fetching: Promise<void> | undefined
+  /** How often the graphics card has been taken away. */
+  private losses = 0
+  /** A table that somebody is likely to sit down at next. */
+  private likely: ThemeId | undefined
   private showroom: Showroom
   /** The room taken up by what stands on the table. */
   private standing: Box3[] = []
   private lights = new Lights(this.scene)
   private cap: Group = foolsCap()
+  /** The corners of the box around the cap, as it stands by itself. */
+  private capCorners: Vector3[]
   private capDrop: { start: number } | null = null
   private frame = 0
   private viewTurned = false
@@ -132,7 +148,10 @@ export class TableScene {
   private handSlots: HandSlot[] = []
   private drag: Drag | null = null
 
-  constructor(private canvas: HTMLCanvasElement) {
+  /** `closeUp` says whether it begins with the front page. */
+  constructor(private canvas: HTMLCanvasElement, closeUp = false) {
+    const { min, max } = new Box3().setFromObject(this.cap)
+    this.capCorners = [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new Vector3(x, y, z))))
     this.cap.visible = false
     this.bodies.frustumCulled = false
     this.bodies.castShadow = this.bodies.receiveShadow = true
@@ -141,6 +160,7 @@ export class TableScene {
     // Ours first: a press on a card must switch the controls off before they see it.
     this.listen()
     this.view = new TableCamera(canvas, this.layout)
+    this.view.closeUp = closeUp
     this.view.controls.enableDamping = !this.reduceMotion.matches
     this.view.controls.addEventListener('change', () => {
       this.viewTurned = true
@@ -183,9 +203,73 @@ export class TableScene {
     this.setBack(deck === 'match' ? SETTINGS[theme].back : deck)
     if (theme === this.theme) return
     this.theme = theme
-    this.setting = SETTINGS[theme]
+    if (this.showroom.has(this.look)) this.enter()
+    else void this.fetchTable()
+  }
+
+  /** What should be there now. */
+  private get look(): Look {
+    return [this.theme, this.layout.portrait, this.view.closeUp]
+  }
+
+  /** Resolves once everything that is wanted can be drawn. */
+  async ready(): Promise<void> {
+    while (this.fetching) await this.fetching
+  }
+
+  /** Gets the table that is wanted without holding up the page, and then brings it in. */
+  private fetchTable(): Promise<void> {
+    return (this.fetching ??= (async () => {
+      for (;;) {
+        const { look } = this
+        const key = [...look, this.losses].join()
+        const wanted = () => [...this.look, this.losses].join() === key
+        // The cards and the cap look the same at every table, but the first time they have to be made ready as well.
+        if (this.furnishedFor === '' && !(await this.picture.load([this.bodies, this.cap, ...this.samples()], wanted))) continue
+        if (!(await this.showroom.fetch(look, wanted))) continue
+        this.enter()
+        if (await this.unveil(wanted)) break
+      }
+      this.fetching = undefined
+      this.wake()
+      this.prepareTables()
+    })().catch((err: unknown) => {
+      this.fetching = undefined
+      console.error(err)
+    }))
+  }
+
+  /** Draws a table for the first time. Whatever changes meanwhile is drawn after it. */
+  private async unveil(wanted: () => boolean): Promise<boolean> {
+    this.waiting = true
+    this.arrange()
+    this.placeBodies()
+    this.changed = []
+    this.shadowsMoved.makeEmpty()
+    this.shadowsStale = this.pictureStale = this.viewTurned = false
+    const glow = this.glows ? 'fresh' : 'none'
+    this.noteGlow(glow)
+    const done = await this.picture.paintInTurns(glow, wanted)
+    this.waiting = false
+    if (done) this.onView()
+    else this.pictureStale = this.shadowsStale = this.glowStale = true
+    return done
+  }
+
+  /** Cards to have the graphics card try out. */
+  private samples(): Mesh[] {
+    return [new Mesh(this.frontGeometry, frontMaterial('Spades12', this.back))]
+  }
+
+  /** The table that is wanted is ready. */
+  private enter(): void {
+    this.shown = this.theme
+    this.setting = SETTINGS[this.theme]
+    this.waiting = false
     this.applyLight()
     this.resize()
+    // The front page needs none of the others.
+    if (this.view.closeUp) this.showroom.putAway(this.furniture.children)
   }
 
   private setBack(back: BackId): void {
@@ -204,21 +288,38 @@ export class TableScene {
   private furnish(): void {
     const { portrait } = this.layout
     const { closeUp } = this.view
-    const key = [this.theme, portrait, closeUp].join()
+    const look: Look = [this.shown, portrait, closeUp]
+    const key = look.join()
     if (key === this.furnishedFor) return
+    // Turning a phone can't wait. Anything else can, with nothing changing until then.
+    const turned = !this.waiting && this.furnishedFor === [this.shown, !portrait, closeUp].join()
+    if (!turned && !this.showroom.has(look)) {
+      this.waiting = true
+      void this.fetchTable()
+      return
+    }
+    this.waiting = false
     this.furnishedFor = key
-    const { objects, standing } = this.showroom.get(this.theme, portrait, closeUp)
+    const { objects, standing } = this.showroom.get(look)
     this.furniture.clear()
     this.furniture.add(...objects)
     this.standing = standing
   }
 
-  /** Between games the host may pick any of the tables, so they are all made ready. */
+  /** Between games the host may pick any of the tables, so they are all made ready, the likeliest first. */
   private prepareTables(): void {
     void this.showroom.prepare(() => {
-      const choosing = (!this.game || this.game.over) && !this.view.closeUp && !this.layout.bare && !document.hidden
-      return choosing ? this.layout.portrait : null
+      const { portrait } = this.layout
+      if (this.layout.bare || document.hidden || this.waiting) return []
+      if (this.view.closeUp) return this.likely ? [[this.likely, portrait, false]] : []
+      return this.game && !this.game.over ? [] : THEME_IDS.map((theme) => [theme, portrait, false] as const)
     })
+  }
+
+  /** Says which table comes after the front page, if it isn't left for a room of someone else. */
+  expect(theme: ThemeId): void {
+    this.likely = theme
+    this.prepareTables()
   }
 
   // --- What to show ---------------------------------------------------------------------------
@@ -231,6 +332,7 @@ export class TableScene {
     this.view.controls.enabled = false
     this.resize()
     this.showroom.putAway(this.furniture.children)
+    this.prepareTables()
   }
 
   /** Lays the front page again, after its form has moved. */
@@ -504,9 +606,33 @@ export class TableScene {
 
   /** Has the next frame redraw a card and its shadow where they are now. */
   private touchUp(card: CardMesh): void {
+    const { mesh, held } = card
+    this.touchUpAt(cornersOf(mesh), !held, mesh.position, (shadow) => this.heightUnder(card, shadow))
+  }
+
+  /** The same for the fool's cap. */
+  private touchCap(): void {
+    if (!this.cap.visible) return
+    this.cap.updateMatrixWorld()
+    const corners = this.capCorners.map((c) => c.clone().applyMatrix4(this.cap.matrixWorld))
+    this.touchUpAt(corners, true, this.cap.position, () => TALLEST)
+  }
+
+  /** Has the next frame redraw something that lies between `corners`, and its shadow, which falls on things up to `heightUnder` it. */
+  private touchUpAt(corners: Vector3[], shadow: boolean, middle: Vector3, heightUnder: (shadow: Box3) => number): void {
+    if (shadow && !this.shadowsStale) this.shadowsMoved.union(this.picture.underLamp(corners))
     // Everything will be redrawn anyway.
-    if (!this.pictureStale) this.changed.push(...this.patchesOf(card))
-    if (!card.held && !this.shadowsStale) this.shadowsMoved.union(this.picture.underLamp(cornersOf(card.mesh)))
+    if (this.pictureStale) return
+    this.changed.push(this.patchOf(corners, 3))
+    if (!shadow) return
+    // Follow the lamplight past the corners, from the tallest thing below them down to the cloth. A card in flight can be a
+    // long way from its shadow, so the two are separate.
+    const { position: lamp } = this.lights.lamp
+    const fall = (y: number) =>
+      corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp)))
+    const floor = fall(0)
+    const top = heightUnder(new Box3().setFromPoints([...floor, ...corners]))
+    this.changed.push(this.patchOf([...floor, ...fall(top)], 2 + this.lights.softEdge * this.pixelsPerUnit(middle)))
   }
 
   /** How high the things reach that a shadow might fall on between the table and `shadow`. */
@@ -521,22 +647,6 @@ export class TableScene {
     return top
   }
 
-  /** What a card and its shadow cover. They are separate because a card in flight can be a long way from its shadow. */
-  private patchesOf(card: CardMesh): Patch[] {
-    const corners = cornersOf(card.mesh)
-    const patches = [this.patchOf(corners, 3)]
-    if (!card.held) {
-      // Follow the lamplight past the corners, from the tallest thing below them down to the cloth.
-      const { position: lamp } = this.lights.lamp
-      const fall = (y: number) =>
-        corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp)))
-      const floor = fall(0)
-      const top = this.heightUnder(card, new Box3().setFromPoints([...floor, ...corners]))
-      patches.push(this.patchOf([...floor, ...fall(top)], 2 + this.lights.softEdge * this.pixelsPerUnit(card.mesh)))
-    }
-    return patches
-  }
-
   /** The part of the screen that `points` cover, and `margin` pixels more. */
   private patchOf(points: Vector3[], margin: number): Patch {
     const flat = points.map((p) => {
@@ -546,9 +656,9 @@ export class TableScene {
     return patchAround(flat, margin)
   }
 
-  /** How many CSS pixels one table unit takes up where `mesh` is. */
-  private pixelsPerUnit(mesh: Mesh): number {
-    return this.layout.height / (2 * Math.tan((FOV * Math.PI) / 360) * this.view.camera.position.distanceTo(mesh.position))
+  /** How many CSS pixels one table unit takes up at `place`. */
+  private pixelsPerUnit(place: Vector3): number {
+    return this.layout.height / (2 * Math.tan((FOV * Math.PI) / 360) * this.view.camera.position.distanceTo(place))
   }
 
   /** Hands the cards of a finished bout to the discard pile or to whoever took them. */
@@ -717,7 +827,7 @@ export class TableScene {
   private touchOutline(outline: Mesh): void {
     outline.updateMatrixWorld()
     // The outline is a little larger than a card.
-    this.changed.push(this.patchOf(cornersOf(outline), 3 + 0.12 * this.pixelsPerUnit(outline)))
+    this.changed.push(this.patchOf(cornersOf(outline), 3 + 0.12 * this.pixelsPerUnit(outline.position)))
   }
 
   // --- Pointer --------------------------------------------------------------------------------
@@ -855,7 +965,7 @@ export class TableScene {
       const { mesh } = this.cards.get(attack)!
       const middle = this.view.toScreen(mesh.position)
       const away = Math.min(...[at, pointer].map(({ x, y }) => Math.hypot(x - middle.x, y - middle.y)))
-      if (away > 0.65 * CARD_H * mesh.scale.x * this.pixelsPerUnit(mesh) || away >= least) continue
+      if (away > 0.65 * CARD_H * mesh.scale.x * this.pixelsPerUnit(mesh.position) || away >= least) continue
       nearest = attack
       least = away
     }
@@ -905,14 +1015,21 @@ export class TableScene {
    */
   private draw(): void {
     this.frame = 0
-    if (document.hidden) return
+    if (document.hidden || this.waiting) return
     const now = performance.now()
 
-    let animating = false
+    let [animating, capMoved] = [false, false]
     if (this.capDrop) {
-      animating = this.poseCap(this.reduceMotion.matches ? Infinity : (now - this.capDrop.start) / 1000)
-      if (!animating) this.capDrop = null
-      this.shadowsStale = this.pictureStale = this.glowStale = true
+      const t = this.reduceMotion.matches ? Infinity : (now - this.capDrop.start) / 1000
+      animating = true
+      // Until it is let go, it hangs out of sight.
+      if (t >= 0) {
+        this.touchCap()
+        animating = this.poseCap(t)
+        this.touchCap()
+        capMoved = true
+        if (!animating) this.capDrop = null
+      }
     }
     const active = [...this.cards].filter(([, card]) => !card.settled)
     if (active.length > 0) animating = true
@@ -925,8 +1042,7 @@ export class TableScene {
 
     if (viewMoved) {
       if (turned) this.glowStale = true
-      this.view.move()
-      for (const card of this.cards.values()) if (card.settled && card.to.inHand) this.pose(card, 1)
+      this.arrange()
     }
     for (const [key, card] of active) {
       if (now < card.start) continue
@@ -944,13 +1060,26 @@ export class TableScene {
     if (active.length > 0 || viewMoved) this.placeBodies()
 
     const held = [...this.cards.values()].filter((card) => card.held)
-    const uncovered = this.picture.rich && this.glows && held.length !== this.glowBehind && held.every((card) => card.settled)
-    if (uncovered) this.glowStale = true
-    if (viewMoved || uncovered) this.paint(null)
-    else if (this.changed.length > 0) this.paint(this.changed)
+    const uncovered = this.glows && held.length !== this.glowBehind && held.every((card) => card.settled)
+    // The bells on the cap glow wherever it goes.
+    const glowMoved = this.picture.rich && (uncovered || capMoved)
+    if (viewMoved) this.paint(null)
+    else if (this.changed.length > 0 || glowMoved) this.paint(this.changed, glowMoved)
     this.changed = []
 
     if (animating || turned) this.wake()
+  }
+
+  /** Moves the camera to where the player looks from, and the cards in their hand with it. */
+  private arrange(): void {
+    this.view.move()
+    const now = performance.now()
+    for (const card of this.cards.values()) {
+      // Those that have only just been put down lie still as well.
+      const arrived = !card.settled && !card.leaving && now >= card.start + card.duration
+      if (arrived || (card.settled && card.to.inHand)) this.pose(card, 1)
+      card.settled ||= arrived
+    }
   }
 
   /** Bells on the fool's cap catch the light too. */
@@ -958,28 +1087,33 @@ export class TableScene {
     return this.setting.glow || this.cap.visible
   }
 
-  /** Draws the whole picture, or only what lies inside `patches`. */
-  private paint(patches: Patch[] | null): void {
-    const glow = this.glows
+  /** Draws the whole picture, or only what lies inside `patches`. `glowMoved` says whether what changed also changes the glow. */
+  private paint(patches: Patch[] | null, glowMoved = false): void {
     const shadows = this.shadowsStale ? 'all' : this.shadowsMoved.isEmpty() ? 'none' : this.shadowsMoved
-    const drawn = this.picture.paint(patches, { shadows, glow: !glow ? 'none' : this.glowStale ? 'fresh' : 'same' })
-    if (!drawn) return
+    if (patches) this.glowMissed.union(new Box2().setFromPoints(patches.flat()).expandByScalar(1))
+    const glow = !this.glows ? 'none' : this.glowStale ? 'fresh' : glowMoved ? this.glowMissed : 'same'
+    if (!this.picture.paint(patches, { shadows, glow })) return
     this.shadowsStale = this.pictureStale = false
     this.shadowsMoved.makeEmpty()
-    if (glow && this.glowStale) {
-      this.glowStale = false
-      this.glowBehind = [...this.cards.values()].filter((card) => card.held).length
-    }
+    if (glow !== 'same') this.noteGlow(glow === 'none' ? glow : 'fresh')
     if (!patches) this.onView()
+  }
+
+  private noteGlow(glow: 'none' | 'fresh'): void {
+    if (glow === 'none') return
+    this.glowStale = false
+    this.glowMissed.makeEmpty()
+    this.glowBehind = [...this.cards.values()].filter((card) => card.held).length
   }
 
   /** Phones take the graphics card away from pages in the background. Everything on it is gone. */
   private restore(): void {
+    this.losses++
     this.picture.restore()
-    this.showroom.putAway(this.furniture.children)
-    this.glowStale = true
-    this.redraw()
-    this.prepareTables()
+    this.showroom.putAway([])
+    this.furnishedFor = ''
+    this.glowStale = this.shadowsStale = true
+    this.furnish()
   }
 
   /** Puts the fool's cap where it is `t` seconds after being let go above the durak's seat. Returns false once it lies still. */

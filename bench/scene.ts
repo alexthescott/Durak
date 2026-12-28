@@ -3,12 +3,13 @@
  * Exposes `window.bench`; see run.mjs.
  */
 import '@fontsource-variable/podkova'
-import { Mesh, MeshBasicMaterial } from 'three'
-import type { Color, Scene, WebGLRenderer } from 'three'
+import { Mesh, MeshBasicMaterial, WebGLRenderer } from 'three'
+import type { Color, Scene } from 'three'
 import type { Card } from '../src/engine/cards'
 import type { GameView } from '../src/engine/view'
 import { optionsFor } from '../src/engine/view'
 import type { ThemeId } from '../src/themes'
+import { LEVELS, SIZE, makeReflections } from '../src/ui/reflections'
 import { TableScene } from '../src/ui/table'
 
 // Textures use Math.random. Seeding it makes screenshots of two builds comparable.
@@ -45,17 +46,43 @@ const bench = {
   get inner(): Internals {
     return this.scene as unknown as Internals
   },
-  start(theme: ThemeId): void {
+  async start(theme: ThemeId): Promise<void> {
     this.scene = new TableScene(document.querySelector('canvas')!)
     seed = 99
     this.scene.setTheme(theme)
     this.scene.update(view, 'me', optionsFor(view, 'me'), null)
+    await this.scene.ready()
+  },
+  /** What three.js makes for things to reflect, one text for each step from smooth to rough. The light is grey, so one colour is enough. */
+  reflections(): string[] {
+    const renderer = new WebGLRenderer({ canvas: document.createElement('canvas') })
+    const room = makeReflections(renderer)
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const { __webglTexture: stored } = renderer.properties.get(room) as { __webglTexture: WebGLTexture }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer())
+    return Array.from({ length: LEVELS }, (_, level) => {
+      const width = SIZE >> level
+      const grey = new Uint16Array(width * width * 6)
+      const pixels = new Uint16Array(width * width * 4)
+      for (let side = 0; side < 6; side++) {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + side, stored, level)
+        gl.readPixels(0, 0, width, width, gl.RGBA, gl.HALF_FLOAT, pixels)
+        for (let i = 0; i < width * width; i++) {
+          if (pixels[i * 4] !== pixels[i * 4 + 1] || pixels[i * 4] !== pixels[i * 4 + 2]) throw new Error('The room is not grey')
+          grey[side * width * width + i] = pixels[i * 4]!
+        }
+      }
+      let text = ''
+      for (const byte of new Uint8Array(grey.buffer)) text += String.fromCharCode(byte)
+      return btoa(text)
+    })
   },
   /** A small picture of a table nobody sits at yet. */
-  picture(theme: ThemeId, width: number, height: number): string {
+  async picture(theme: ThemeId, width: number, height: number): Promise<string> {
     this.scene = new TableScene(document.querySelector('canvas')!)
     this.scene.setTheme(theme)
     this.scene.showLobby(['me'], 'me')
+    await this.scene.ready()
     this.frame(true)
     const small = document.createElement('canvas')
     Object.assign(small, { width, height })
@@ -65,10 +92,11 @@ const bench = {
     return small.toDataURL('image/webp', 0.82)
   },
   /** People gathering around a table, with the host about to look at the others. */
-  gather(theme: ThemeId): void {
+  async gather(theme: ThemeId): Promise<void> {
     this.scene = new TableScene(document.querySelector('canvas')!)
     this.scene.setTheme(theme)
     this.scene.showLobby(['me'], 'me')
+    await this.scene.ready()
     this.frame(true)
     this.finish()
   },
@@ -84,16 +112,27 @@ const bench = {
     this.finish()
     return longest
   },
-  /** Milliseconds from picking another table until the page can go on, and until it is on the screen. */
-  switchTo(theme: ThemeId): { held: number; shown: number } {
-    const t = performance.now()
+  /** Milliseconds that the page is held up at most after picking another table, and until that is on the screen. */
+  async switchTo(theme: ThemeId): Promise<{ held: number; shown: number }> {
+    const start = performance.now()
+    let [held, last] = [0, start]
+    const beat = () => {
+      held = Math.max(held, performance.now() - last)
+      last = performance.now()
+    }
     this.scene!.setTheme(theme)
+    let there = false
+    void this.scene!.ready().then(() => (there = true))
+    while (!there) {
+      await new Promise((r) => setTimeout(r))
+      beat()
+    }
     this.halt()
     this.inner.draw()
     this.halt()
-    const held = performance.now() - t
+    beat()
     this.finish()
-    return { held, shown: performance.now() - t }
+    return { held, shown: performance.now() - start }
   },
   /** Goes around all the tables and back. Says how many pixels are different from the first time, and whether getting them ready showed. */
   async compareSwitched(themes: ThemeId[]): Promise<{ theme: string; different: number }[]> {
@@ -102,21 +141,25 @@ const bench = {
       for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some((c) => a[i + c] !== b[i + c])) n++
       return n
     }
-    this.gather(themes[0]!)
+    await this.gather(themes[0]!)
     const before = this.pixels()
     await this.prepared()
     const out = [{ theme: 'while the others were made ready', different: count(before, this.pixels()) }]
-    const first = themes.map((theme) => (this.switchTo(theme), this.pixels()))
+    const first: Uint8Array[] = []
+    for (const theme of themes) {
+      await this.switchTo(theme)
+      first.push(this.pixels())
+    }
     // A game puts the other tables away, and its end brings them back.
     this.scene!.update(view, 'me', optionsFor(view, 'me'), null)
     const over: GameView = { ...view, over: { durak: 'b' } as GameView['over'] }
     this.scene!.update(over, 'me', optionsFor(over, 'me'), null)
     await this.prepared()
     this.scene!.showLobby(['me'], 'me')
-    themes.forEach((theme, i) => {
-      this.switchTo(theme)
+    for (const [i, theme] of themes.entries()) {
+      await this.switchTo(theme)
       out.push({ theme, different: count(first[i]!, this.pixels()) })
-    })
+    }
     return out
   },
   /** Waits for the GPU: reading a pixel back can't finish before the drawing has. */
@@ -234,8 +277,8 @@ const bench = {
     return changed
   },
   /** At several points after each kind of change, compares what is on screen with a full redraw. */
-  compareParts(theme: ThemeId): { at: string; visible: number; max: number; box: number[] }[] {
-    this.start(theme)
+  async compareParts(theme: ThemeId): Promise<{ at: string; visible: number; max: number; box: number[] }[]> {
+    await this.start(theme)
     this.halt()
     const { inner } = this
     let clock = performance.now() + 1e5
@@ -248,9 +291,13 @@ const bench = {
       table: [...view.table, { attack: 'Diamonds9', by: 'me' }, { attack: 'Hearts9', by: 'c' }],
     }
     const defending: GameView = { ...next, defender: 'me', attacker: 'b', table: [{ attack: 'Diamonds5', by: 'b' }, { attack: 'Clubs9', by: 'c' }] }
+    const over: GameView = {
+      ...next, deck: 0, discard: 40, bout: 9, table: [], hand: [], finished: ['me', 'c', 'd'], over: { durak: 'b' },
+      players: view.players.map((p) => ({ ...p, cards: p.id === 'b' ? 5 : 0 })),
+    }
     const scene = this.scene!
     /** Everything that can change without the view moving, one after the other. */
-    const steps: [string, () => void][] = [
+    const steps: [string, () => void, number[]?][] = [
       ['played', () => scene.update(next, 'me', optionsFor(next, 'me'), null)],
       ['attacked', () => scene.update(defending, 'me', optionsFor(defending, 'me'), null)],
       ['pointed', () => scene.hover('Clubs13')],
@@ -267,18 +314,22 @@ const bench = {
         }
         scene.update(beaten, 'me', optionsFor(beaten, 'me'), null)
       }],
+      // The cap is let go after 700 ms, lands half a second later and bounces twice.
+      ['lost', () => scene.update(over, 'me', optionsFor(over, 'me'), null), [400, 880, 1080, 1200, 1400, 1720, 2200]],
     ]
     const out: { at: string; visible: number; max: number; box: number[] }[] = []
-    for (const [name, act] of steps) {
+    for (const [name, act, times = [120, 240, 400, 1000]] of steps) {
       act()
-      for (let t = 40; t <= 1000; t += 40) {
+      for (let t = 40; t <= times.at(-1)!; t += 40) {
         clock += 40
         inner.draw()
         this.halt()
-        if (![120, 240, 400, 1000].includes(t)) continue
+        if (!times.includes(t)) continue
         const part = this.pixels()
-        // Same instant again, all of it. Nothing has moved, so only the method differs.
-        Object.assign(inner, { shadowsStale: true, pictureStale: true })
+        // Same instant again, all of it. Nothing has moved, so only the method differs. The glow is worked out again
+        // when your hand has got larger or smaller and lies still, and while the cap moves.
+        const glows = ['played', 'beaten'].includes(name) ? t === times.at(-1) : name === 'lost' && t > 700
+        Object.assign(inner, { shadowsStale: true, pictureStale: true, ...(glows && { glowStale: true }) })
         inner.draw()
         this.halt()
         const whole = this.pixels()
@@ -304,10 +355,11 @@ const bench = {
    * how many pixels are different afterwards.
    */
   async compareRestored(theme: ThemeId): Promise<number> {
-    this.start(theme)
+    await this.start(theme)
     this.halt()
     const { inner } = this
-    let clock = performance.now() + 1e5
+    const real = performance.now.bind(performance)
+    let clock = real() + 1e5
     performance.now = () => clock
     const settle = () => {
       for (let i = 0; i < 4; i++) (clock += 1000), inner.draw(), this.halt()
@@ -327,6 +379,9 @@ const bench = {
     // The browser refuses until it has finished telling everyone about the loss.
     setTimeout(() => card.restoreContext(), 50)
     await restored
+    performance.now = real
+    await this.scene!.ready()
+    performance.now = () => clock
     const after = settle()
     let different = 0
     for (let i = 0; i < before.length; i += 4) {

@@ -1,6 +1,7 @@
 /** Creates, joins and resumes rooms, remembering who this browser is in each. */
 import { loadIdentity, newCode, newIdentity, roomSecret } from './crypto'
 import type { SavedIdentity } from './crypto'
+import { guestKey, hostKey, isApp, tabKey } from './keys'
 import type { Relay } from './relay'
 import { GuestRoom } from './guest'
 import { HostRoom, newRoom } from './host'
@@ -9,9 +10,6 @@ import { MqttRelay } from './relay'
 import type { RoomSettings } from './protocol'
 
 const KEEP_FOR = 2 * 24 * 60 * 60 * 1000
-const hostKey = (code: string) => `durak:host:${code}`
-const guestKey = (code: string) => `durak:guest:${code}`
-const tabKey = (code: string) => `durak:tab:${code}`
 const LAST_ROOM = 'durak:last'
 /** How long the app goes back to the last room by itself. After that, it opens on the front page. */
 const COME_BACK_FOR = 12 * 60 * 60 * 1000
@@ -81,10 +79,6 @@ function tryLock(name: string): Promise<boolean> {
   })
 }
 
-/** True when the game was opened from the home screen, rather than in a browser. */
-const isApp = (): boolean =>
-  matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
-
 /** Remembers who this tab is in a room, for when it is reloaded. */
 function sitDown(code: string, who: string): void {
   sessionStorage.setItem(tabKey(code), who)
@@ -132,9 +126,6 @@ export async function resumeHost(code: string): Promise<HostRoom | null> {
   if (!saved || !(await claim(hostKey(code), sessionStorage.getItem(tabKey(code)) === 'host'))) return null
   return openHost(saved)
 }
-
-/** True when this tab was already sitting in the room, so a reload can go straight back in. */
-export const wasSeated = (code: string): boolean => sessionStorage.getItem(tabKey(code)) !== null
 
 /** `onPromoted` is called if the host leaves and hands the room to this browser. */
 export async function joinRoom(

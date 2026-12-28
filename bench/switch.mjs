@@ -25,11 +25,13 @@ async function run(name, wait) {
   await page.waitForSelector('body[ready]')
   const { ready, longest, rounds } = await page.evaluate(async ([themes, wait]) => {
     const { bench } = window
-    bench.gather('classic')
+    await bench.gather('classic')
     const t = performance.now()
     const longest = wait ? await bench.prepared() : 0
     const ready = performance.now() - t
-    return { ready, longest, rounds: [1, 2].map(() => themes.map((theme) => bench.switchTo(theme))) }
+    const rounds = [[], []]
+    for (const round of rounds) for (const theme of themes) round.push(await bench.switchTo(theme))
+    return { ready, longest, rounds }
   }, [themes, wait])
   console.log(name + (wait ? `, ready after ${ms(ready).trim()}, never held up for more than ${ms(longest).trim()}` : ''))
   themes.forEach((theme, i) => {

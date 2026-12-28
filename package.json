@@ -20,7 +20,8 @@
     "bench:check": "node bench/check.mjs",
     "previews": "node bench/previews.mjs",
     "invites": "node bench/invites.mjs",
-    "icons": "node bench/icons.mjs"
+    "icons": "node bench/icons.mjs",
+    "reflections": "node bench/reflections.mjs"
   },
   "dependencies": {
     "@fontsource-variable/podkova": "^6.0.0",
