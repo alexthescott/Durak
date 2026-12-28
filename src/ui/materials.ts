@@ -2,6 +2,7 @@ import { MeshPhysicalMaterial, Vector2 } from 'three'
 import { backTexture, faceTexture } from './decks'
 import type { BackId } from './decks'
 import type { Card } from '../engine/cards'
+import { glowsAsPrinted } from './shading'
 import { normalMap } from './surfaces'
 
 /** The woven "air cushion" embossing on good playing cards. It breaks up the lamp's reflection. */
@@ -21,10 +22,8 @@ const finish = {
 }
 
 /** Each card gets its own front so it can be dimmed on its own. */
-export function frontMaterial(card: Card, deck: BackId): MeshPhysicalMaterial {
-  const map = faceTexture(card, deck)
-  return new MeshPhysicalMaterial({ ...finish, map, emissiveMap: map })
-}
+export const frontMaterial = (card: Card, deck: BackId): MeshPhysicalMaterial =>
+  glowsAsPrinted(new MeshPhysicalMaterial({ ...finish, map: faceTexture(card, deck) }))
 
 export const backMaterial = (deck: BackId): MeshPhysicalMaterial =>
   new MeshPhysicalMaterial({ ...finish, map: backTexture(deck) })

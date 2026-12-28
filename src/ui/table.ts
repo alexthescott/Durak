@@ -9,11 +9,12 @@ import { FOV, TableCamera } from './camera'
 import { DESIGNS, backTexture, faceTexture } from './decks'
 import type { BackId } from './decks'
 import { Lights } from './furniture'
+import type { Furniture } from './furniture'
 import { FACE_UP, Layout, MAX_FAN, spin } from './layout'
 import type { HandSlot, Screen, Spot } from './layout'
 import { backMaterial, frontMaterial } from './materials'
 import { CARD_H, CARD_T, CARD_W, cardBodyGeometry, cardFrontGeometry, foolsCap, outlineGeometry } from './models'
-import { linesInside, patchAround, without } from './patches'
+import { patchAround } from './patches'
 import type { Patch } from './patches'
 import { Picture } from './picture'
 import { SETTINGS } from './settings'
@@ -38,6 +39,9 @@ interface CardMesh {
   settled: boolean
   /** Held up to the camera: no visible sides, and no shadow. */
   held: boolean
+  /** Where its corners are now, and the box around them. */
+  corners: Vector3[]
+  box: Box3
 }
 
 /** A card being dragged out of your hand. */
@@ -61,10 +65,10 @@ const ANSWER_WITHIN = 1500
 const VISIBLE_STEP = 0.33
 const MAX_CARDS = 64
 const CORNERS = [-1, 1].flatMap((x) => [-1, 1].map((y) => new Vector3((x * CARD_W) / 2, (y * CARD_H) / 2, 0)))
-/** Height of the tallest thing a shadow can fall on: the candles. */
-const TALLEST = 2.1
-/** Anything lower than this, like the rim of the table, can be anywhere. */
-const LOWEST = 0.35
+/** Anything lower than this, like cards in play, can be anywhere on the table. */
+const LOW = 0.06
+/** The same at the edge of the table, because of its rim. */
+const RIM = 0.35
 
 /** How far the horns of the fool's cap reach up, and away from the camera, at full size. */
 const HORN_UP = 1.5
@@ -129,6 +133,8 @@ export class TableScene {
   private showroom: Showroom
   /** The room taken up by what stands on the table. */
   private standing: Box3[] = []
+  /** Whether a place is on the table and clear of its rim. */
+  private flatAt: Furniture['flat'] = () => false
   private lights = new Lights(this.scene)
   private cap: Group = foolsCap()
   /** The corners of the box around the cap, as it stands by itself. */
@@ -280,7 +286,7 @@ export class TableScene {
     material.map?.dispose()
     material.map = backTexture(back)
     // The cards of a finished game are still lying there.
-    for (const { face, front } of this.cards.values()) if (face && front) front.map = front.emissiveMap = faceTexture(face, back)
+    for (const { face, front } of this.cards.values()) if (face && front) front.map = faceTexture(face, back)
     this.repaint()
   }
 
@@ -300,7 +306,8 @@ export class TableScene {
     }
     this.waiting = false
     this.furnishedFor = key
-    const { objects, standing } = this.showroom.get(look)
+    const { objects, standing, flat } = this.showroom.get(look)
+    this.flatAt = flat
     this.furniture.clear()
     this.furniture.add(...objects)
     this.standing = standing
@@ -379,7 +386,7 @@ export class TableScene {
     // Its letters begin a few pixels below the top of their box.
     const title = this.titleTop() + 4
     const reaches = (points: Vector3[]) => points.some((p) => this.view.toScreen(p).y > title)
-    if (spread.some((card) => reaches(cornersOf(this.cards.get(card)!.mesh)))) for (const card of spread) this.drop(card)
+    if (spread.some((card) => reaches(this.cards.get(card)!.corners))) for (const card of spread) this.drop(card)
     // Its lowest bell.
     this.cap.visible = !reaches([new Vector3(0.44, 0.35, this.cap.position.z + 1.1)])
   }
@@ -523,9 +530,11 @@ export class TableScene {
     const front = face && frontMaterial(face, this.back)
     const mesh = new Mesh(this.frontGeometry, front ?? undefined)
     mesh.visible = front !== null
+    // It is only ever moved by `pose`.
+    mesh.matrixAutoUpdate = false
     this.scene.add(mesh)
     const card: CardMesh = {
-      mesh, front, face, from: spot, to: spot, start: 0, duration: 0, arc: 0, settled: false, held: false,
+      mesh, front, face, from: spot, to: spot, start: 0, duration: 0, arc: 0, settled: false, held: false, corners: [], box: new Box3(),
     }
     this.cards.set(key, card)
     this.pose(card, 1)
@@ -575,105 +584,98 @@ export class TableScene {
     mesh.receiveShadow = !card.held
     // Held cards overlap everything and shade cheaply, so they go first.
     mesh.renderOrder = card.held ? -1 : 0
-    mesh.updateMatrixWorld()
+    this.follow(card)
   }
 
-  /** Whether a card has visibly moved since it was last drawn, if it is now `t` of the way. */
-  private wouldShow(card: CardMesh, t: number): boolean {
-    const { mesh, held } = card
-    const before = cornersOf(mesh).map((c) => this.view.toScreen(c))
+  /** Works out where the corners of a card are, once it has moved. */
+  private follow(card: CardMesh): void {
+    const { mesh } = card
+    mesh.updateMatrix()
+    // It lies in nothing but the scene, which is never moved.
+    mesh.matrixWorld.copy(mesh.matrix)
+    card.corners = cornersOf(mesh)
+    card.box.setFromPoints(card.corners)
+  }
+
+  /** Moves a card to where it is `t` of the way, unless nobody could see the difference to when it was last drawn. Returns whether it did. */
+  private advance(card: CardMesh, t: number): boolean {
+    const { mesh, held, corners } = card
     const { position, quaternion, scale } = mesh.clone(false)
     this.pose(card, t)
-    const shows = held !== card.held || cornersOf(mesh).some((c, i) => {
-      const { x, y } = this.view.toScreen(c)
-      return Math.hypot(x - before[i]!.x, y - before[i]!.y) >= VISIBLE_STEP
+    const shows = held !== card.held || card.corners.some((c, i) => {
+      const [a, b] = [this.view.toScreen(c), this.view.toScreen(corners[i]!)]
+      return Math.hypot(a.x - b.x, a.y - b.y) >= VISIBLE_STEP
     })
+    if (shows) return true
     mesh.position.copy(position)
     mesh.quaternion.copy(quaternion)
     mesh.scale.copy(scale)
-    mesh.updateMatrixWorld()
     card.held = held
-    return shows
+    this.follow(card)
+    return false
   }
 
-  /** Copies every card's position into the one mesh that draws all the backs and sides. */
+  /**
+   * Copies every card's position into the one mesh that draws all the backs and sides. The nearest come first, because
+   * otherwise every card in the deck would be painted only for the next one to cover it.
+   */
   private placeBodies(): void {
+    const { position: eye } = this.view.camera
+    const lying = [...this.cards.values()].filter(({ held }) => !held).map(({ mesh }) => ({ mesh, away: mesh.position.distanceToSquared(eye) }))
     let n = 0
-    for (const { mesh, held } of this.cards.values()) if (!held && n < MAX_CARDS) this.bodies.setMatrixAt(n++, mesh.matrixWorld)
+    for (const { mesh } of lying.sort((a, b) => a.away - b.away).slice(0, MAX_CARDS)) this.bodies.setMatrixAt(n++, mesh.matrixWorld)
     this.bodies.count = n
     this.bodies.instanceMatrix.needsUpdate = true
   }
 
   /** Has the next frame redraw a card and its shadow where they are now. */
   private touchUp(card: CardMesh): void {
-    const { mesh, held } = card
-    this.touchUpAt(cornersOf(mesh), !held, mesh.position, (shadow) => this.heightUnder(card, shadow))
+    this.touchUpAt(card.corners, !card.held, card)
   }
 
   /** The same for the fool's cap. */
   private touchCap(): void {
-    if (!this.cap.visible) return
-    this.cap.updateMatrixWorld()
-    const corners = this.capCorners.map((c) => c.clone().applyMatrix4(this.cap.matrixWorld))
-    this.touchUpAt(corners, true, this.cap.position, () => TALLEST)
+    if (this.cap.visible) this.touchUpAt(this.capNow(), true)
   }
 
-  /** Has the next frame redraw something that lies between `corners`, and its shadow, which falls on things up to `heightUnder` it. */
-  private touchUpAt(corners: Vector3[], shadow: boolean, middle: Vector3, heightUnder: (shadow: Box3) => number): void {
-    if (shadow) this.moveShadow(corners)
+  private capNow(): Vector3[] {
+    this.cap.updateMatrixWorld()
+    return this.capCorners.map((c) => c.clone().applyMatrix4(this.cap.matrixWorld))
+  }
+
+  /** Has the next frame redraw what lies between `corners`, and maybe its shadow. The two are separate because a card in flight can be a long way from its shadow. */
+  private touchUpAt(corners: Vector3[], shadow: boolean, card?: CardMesh): void {
+    if (shadow && !this.shadowsStale) this.shadowsMoved.push(this.picture.underLamp(corners))
     // Everything will be redrawn anyway.
     if (this.pictureStale) return
     this.changed.push(this.patchOf(corners, 3))
     if (!shadow) return
+    // Follow the lamplight past the corners, from the tallest thing below them down to the cloth.
     const floor = this.fall(corners, 0)
-    const top = heightUnder(new Box3().setFromPoints([...floor, ...corners]))
-    this.changed.push(this.patchOf([...floor, ...this.fall(corners, top)], 2 + this.lights.softEdge * this.pixelsPerUnit(middle)))
+    const top = this.heightUnder(floor, new Box3().setFromPoints([...floor, ...corners]), card)
+    this.changed.push(this.patchOf([...floor, ...this.fall(corners, top)], 2 + this.lights.softEdge * this.pixelsPerUnit(corners[0]!)))
   }
 
-  /** Has the next frame redraw a card that was between the corners `from` until now, and its shadow. */
-  private touchUpMoved(card: CardMesh, from: Vector3[], wasHeld: boolean): void {
-    const to = cornersOf(card.mesh)
-    const casting = [...(wasHeld ? [] : [from]), ...(card.held ? [] : [to])]
-    for (const corners of casting) this.moveShadow(corners)
-    if (this.pictureStale) return
-    this.changed.push(this.patchOf(from, 3), this.patchOf(to, 3))
-    if (casting.length === 0) return
-    const floors = casting.map((corners) => this.fall(corners, 0))
-    const top = this.heightUnder(card, new Box3().setFromPoints([...floors, ...casting].flat()))
-    const near = Math.max(this.pixelsPerUnit(from[0]!), this.pixelsPerUnit(to[0]!))
-    const soft = 2 + this.lights.softEdge * near
-    const shadows = casting.map((corners, i) => [floors[i]!, this.fall(corners, top)] as const)
-    // Where it was dark and still is, nothing changes, and that is most of a shadow. Its corners are round.
-    const dark = casting.length < 2 ? [] : shadows.flat().flatMap((points) => linesInside(this.flat(points), soft + 1 + 0.05 * near))
-    for (const shadow of shadows) {
-      const patch = this.patchOf(shadow.flat(), soft)
-      this.changed.push(...(dark.length > 0 ? without(patch, dark) : [patch]))
-    }
-  }
-
-  private moveShadow(corners: Vector3[]): void {
-    if (!this.shadowsStale) this.shadowsMoved.push(this.picture.underLamp(corners))
-  }
-
-  /**
-   * Where the lamplight that passes `corners` ends up at height `y`. A card in flight can be a long way from its shadow,
-   * which reaches from the tallest thing below it down to the cloth.
-   */
-  private fall(corners: Vector3[], y: number): Vector3[] {
-    const { position: lamp } = this.lights.lamp
-    return corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp)))
-  }
-
-  /** How high the things reach that a shadow might fall on between the table and `shadow`. */
-  private heightUnder(card: CardMesh, shadow: Box3): number {
-    let top = this.cap.visible ? TALLEST : LOWEST
+  /** How high the things reach that a shadow might fall on, between `card` and where its light ends up on the table. */
+  private heightUnder(floor: Vector3[], shadow: Box3, card?: CardMesh): number {
+    let top = floor.every(({ x, z }) => this.flatAt(x, z)) ? LOW : RIM
     const reach = (box: Box3) => {
       const beside = box.min.x > shadow.max.x || box.max.x < shadow.min.x || box.min.z > shadow.max.z || box.max.z < shadow.min.z
       if (!beside) top = Math.max(top, box.max.y)
     }
     this.standing.forEach(reach)
-    for (const other of this.cards.values()) if (other !== card && !other.held) reach(new Box3().setFromPoints(cornersOf(other.mesh)))
+    if (card && this.cap.visible) reach(new Box3().setFromPoints(this.capNow()))
+    for (const other of this.cards.values()) if (other !== card && !other.held && other.box.max.y > top) reach(other.box)
     return top
+  }
+
+  /**
+   * Where the lamplight that passes `corners` ends up at height `y`, or the corners themselves if they are lower. A card in
+   * flight can be a long way from its shadow.
+   */
+  private fall(corners: Vector3[], y: number): Vector3[] {
+    const { position: lamp } = this.lights.lamp
+    return corners.map((c) => (c.y <= y ? c : c.clone().sub(lamp).multiplyScalar((lamp.y - y) / Math.max(1, lamp.y - c.y)).add(lamp)))
   }
 
   /** The part of the screen that `points` cover, and `margin` pixels more. */
@@ -811,7 +813,7 @@ export class TableScene {
     if (color) front.color.set(color)
     front.emissive.set(emissive)
     // Its shadow stays the same.
-    if (front.color.getHex() + front.emissive.getHex() * 2 ** 24 !== before && !this.pictureStale) this.changed.push(this.patchOf(cornersOf(card.mesh), 3))
+    if (front.color.getHex() + front.emissive.getHex() * 2 ** 24 !== before && !this.pictureStale) this.changed.push(this.patchOf(card.corners, 3))
   }
 
   /** Dims cards that can't be played, unless the player switched that off, and marks the attacks the chosen card can beat. */
@@ -1081,10 +1083,11 @@ export class TableScene {
     for (const [key, card] of active) {
       if (now < card.start) continue
       const t = (now - card.start) / card.duration
-      if (t < 1 && !this.wouldShow(card, t)) continue
-      const [from, wasHeld] = [cornersOf(card.mesh), card.held]
-      this.pose(card, Math.min(t, 1))
-      this.touchUpMoved(card, from, wasHeld)
+      const { corners: from, held: wasHeld } = card
+      if (t >= 1) this.pose(card, 1)
+      else if (!this.advance(card, t)) continue
+      this.touchUpAt(from, !wasHeld, card)
+      this.touchUp(card)
       if (t < 1) continue
       card.settled = true
       if (card.leaving) this.drop(key)

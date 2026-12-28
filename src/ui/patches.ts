@@ -1,5 +1,5 @@
 /** Limits drawing to the exact outlines of what changed, however many there are and whatever their shape. */
-import { AlwaysDepth, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, Mesh, ShaderMaterial, Vector2 } from 'three'
+import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, GreaterDepth, Mesh, ShaderMaterial, Vector2 } from 'three'
 import type { Box2 } from 'three'
 
 /** The corners of a convex part of the screen, in order around it, in CSS pixels from the bottom left. */
@@ -13,7 +13,7 @@ const AROUND = Array.from({ length: 8 }, (_, i) => {
 
 /** The tightest convex outline around `points` that keeps `margin` away from them. */
 export function patchAround(points: Vector2[], margin: number): Patch {
-  const all = points.flatMap((p) => AROUND.map((a) => p.clone().addScaledVector(a, margin)))
+  const all = points.flatMap((p) => AROUND.map((a) => new Vector2(p.x + a.x * margin, p.y + a.y * margin)))
   all.sort((a, b) => a.x - b.x || a.y - b.y)
   const half = (sorted: Vector2[]) => {
     const out: Vector2[] = []
@@ -28,46 +28,7 @@ export function patchAround(points: Vector2[], margin: number): Patch {
     // The last one starts the other half.
     return out.slice(0, -1)
   }
-  return [...half(all), ...half([...all].reverse())]
-}
-
-/** A line, by how it is turned and how far it is from the corner of the screen. `x * a + y * b > c` says which side of it a point is on. */
-interface Line { a: number; b: number; c: number }
-
-/** Lines around `points`, the inside being the side on which everything is at least `margin` from their outline. */
-export function linesInside(points: Vector2[], margin: number): Line[] {
-  const outline = patchAround(points, 0)
-  return outline.map((p, i) => {
-    const q = outline[(i + 1) % outline.length]!
-    const length = Math.hypot(q.x - p.x, q.y - p.y) || 1
-    const [a, b] = [(p.y - q.y) / length, (q.x - p.x) / length]
-    return { a, b, c: a * p.x + b * p.y + margin }
-  })
-}
-
-/** The part of a patch on one side of a line. */
-function cut(patch: Patch, { a, b, c }: Line, inside: boolean): Patch {
-  const side = (p: Vector2) => (p.x * a + p.y * b - c) * (inside ? 1 : -1)
-  return patch.flatMap((p, i) => {
-    const q = patch[(i + 1) % patch.length]!
-    const [from, to] = [side(p), side(q)]
-    const crossing = from > 0 !== to > 0 ? [p.clone().lerp(q, from / (from - to))] : []
-    return from > 0 ? [p, ...crossing] : crossing
-  })
-}
-
-/** What is left of a patch without the part that is inside all of `lines`, as patches again. */
-export function without(patch: Patch, lines: Line[]): Patch[] {
-  const out: Patch[] = []
-  let rest = patch
-  for (const line of lines) {
-    // They overlap a little, or pixels could fall through the cracks between them.
-    const outside = cut(rest, { ...line, c: line.c + 1 }, false)
-    if (outside.length > 2) out.push(outside)
-    rest = cut(rest, line, true)
-    if (rest.length < 3) break
-  }
-  return out
+  return [...half(all), ...half(all.reverse())]
 }
 
 /** Puts things that are close together into the same group. `apart` is the area that a group of its own is worth. */
@@ -93,47 +54,32 @@ export function grouped<T>(things: readonly T[], boxOf: (thing: T) => Box2, apar
 /** Enough for a whole deck in flight. */
 const MAX_TRIANGLES = 16384
 
-/** `depth` is -1 for right in front of the viewer, and 1 for as far away as can be. */
-const flat = (depth: number, colored: boolean) =>
-  new ShaderMaterial({
-    uniforms: { color: { value: new Color() } },
-    vertexShader: `void main() { gl_Position = vec4(position.xy, ${depth.toFixed(1)}, 1.0); }`,
-    fragmentShader: 'uniform vec3 color;\nvoid main() {\n  gl_FragColor = vec4(color, 1.0);\n  #include <colorspace_fragment>\n}',
-    depthFunc: AlwaysDepth,
-    colorWrite: colored,
-    side: 2,
-  })
-
 /**
- * Goes into the scene ahead of everything else. A sheet right in front of the camera hides it all,
- * so the graphics card skips those pixels, except where holes open onto the background.
+ * Goes into the scene ahead of everything else. Before it is drawn, the depth buffer says that something right in front of
+ * the viewer hides it all, so the graphics card skips those pixels, except where this opens holes onto the background.
  */
-export class Mask extends Group {
-  private holes = new BufferGeometry()
+export class Mask extends Mesh<BufferGeometry, ShaderMaterial> {
   private corners = new BufferAttribute(new Float32Array(MAX_TRIANGLES * 9), 3).setUsage(DynamicDrawUsage)
-  private paint = flat(1, true)
 
   constructor() {
-    super()
-    const sheet = new BufferGeometry()
-    sheet.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))
-    this.holes.setAttribute('position', this.corners)
-    ;[new Mesh(sheet, flat(-1, false)), new Mesh(this.holes, this.paint)].forEach((mesh, i) => {
-      mesh.frustumCulled = false
-      mesh.renderOrder = -100 + i
-      this.add(mesh)
-    })
+    super(new BufferGeometry(), new ShaderMaterial({
+      uniforms: { color: { value: new Color() } },
+      // As far away as can be.
+      vertexShader: 'void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }',
+      fragmentShader: 'uniform vec3 color;\nvoid main() {\n  gl_FragColor = vec4(color, 1.0);\n  #include <colorspace_fragment>\n}',
+      // Where patches overlap, only the first one counts.
+      depthFunc: GreaterDepth,
+      side: 2,
+    }))
+    this.geometry.setAttribute('position', this.corners)
+    this.frustumCulled = false
+    this.renderOrder = -100
     this.visible = false
-  }
-
-  /** The triangles that cover all holes. */
-  get openings(): BufferGeometry {
-    return this.holes
   }
 
   /** Hides everything. */
   close(): void {
-    this.holes.setDrawRange(0, 0)
+    this.geometry.setDrawRange(0, 0)
   }
 
   /** Opens a hole for each patch in a picture of `size`. Returns false if there are too many. */
@@ -153,8 +99,8 @@ export class Mask extends Group {
     this.corners.clearUpdateRanges()
     this.corners.addUpdateRange(0, n)
     this.corners.needsUpdate = true
-    this.holes.setDrawRange(0, n / 3)
-    this.paint.uniforms.color!.value = background
+    this.geometry.setDrawRange(0, n / 3)
+    this.material.uniforms.color!.value = background
     return true
   }
 }

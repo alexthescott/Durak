@@ -1,4 +1,4 @@
-import { Box2, DataTexture, Vector2 } from 'three'
+import { Box2, DataTexture, GreaterDepth, Vector2 } from 'three'
 import type { BufferGeometry, IUniform, Mesh, ShaderMaterial, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
@@ -95,7 +95,9 @@ export class GlowingOutput extends OutputPass {
     this.material.fragmentShader = this.material.fragmentShader
       .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse;\nuniform sampler2D tGlow;\nuniform vec2 pixel;')
       .replace(plain, 'vec2 at = gl_FragCoord.xy * pixel;\ngl_FragColor = texture2D( tDiffuse, at );\ngl_FragColor.rgb += texture2D( tGlow, at ).rgb;')
-    this.material.vertexShader = 'attribute vec3 position;\nvoid main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }'
+    this.material.vertexShader = 'attribute vec3 position;\nvoid main() { gl_Position = vec4( position.xy, 1.0, 1.0 ); }'
+    this.material.depthFunc = GreaterDepth
+    this.material.depthTest = this.material.depthWrite = true
     this.sheet = (this as unknown as { _fsQuad: { _mesh: Mesh } })._fsQuad._mesh
     this.sheet.frustumCulled = false
     this.whole = this.sheet.geometry
@@ -106,7 +108,7 @@ export class GlowingOutput extends OutputPass {
     this.pixel.value.set(1 / width, 1 / height)
   }
 
-  /** Draws only these triangles, in the same place as on the screen, or everything. */
+  /** Draws only these triangles, in the same place as on the screen, or everything. Pixels in several of them are drawn once, if the depth buffer is at 0 before. */
   set parts(triangles: BufferGeometry | null) {
     this.sheet.geometry = triangles ?? this.whole
   }

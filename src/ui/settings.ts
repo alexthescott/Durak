@@ -8,6 +8,7 @@ import type { Legs } from './legs'
 import * as props from './props'
 import { blanketEdge } from './meadow'
 import { FRONT_CLOTH } from './easel'
+import { feelsAsPainted } from './shading'
 import { normalMap, smudges, surface, weave } from './surfaces'
 import type { Lazy, Work } from './work'
 
@@ -88,7 +89,7 @@ const inlay = (color: string) => worn(color, 0.34)
 const wood = (
   base: [number, number, number], count: number, span: number, gloss: number, contrast = 1, { size = 1024, floor = false } = {},
 ) =>
-  coated([surface(span, ['planks', base, count, contrast, size, floor]), smudges(5, floor ? 0.12 : 0.4)], (map, roughnessMap) => new MeshPhysicalMaterial({
+  coated([surface(span, ['planks', base, count, contrast, size, floor]), smudges(5, floor ? 0.12 : 0.4)], (map, roughnessMap) => feelsAsPainted(new MeshPhysicalMaterial({
     map,
     // The grain is also felt: dark lines sit a little lower and the polish is worn in patches.
     bumpMap: map,
@@ -97,7 +98,7 @@ const wood = (
     roughnessMap,
     clearcoat: gloss,
     clearcoatRoughness: 0.24,
-  }))
+  })))
 
 export const SETTINGS: Record<ThemeId, Setting> = {
   classic: {
@@ -175,7 +176,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     height: 0.05,
     thickness: 0.05,
     top: coated([surface(12, ['gingham'])], (map) => new MeshStandardMaterial({ map, roughness: 1, normalMap: weave(), normalScale: new Vector2(0.5, 0.5) })),
-    floor: coated([surface(6, ['grass'])], (map) => new MeshStandardMaterial({ map, bumpMap: map, bumpScale: 4, roughness: 0.95 })),
+    floor: coated([surface(6, ['grass'])], (map) => feelsAsPainted(new MeshStandardMaterial({ map, bumpMap: map, bumpScale: 4, roughness: 0.95 }))),
     border: blanketEdge,
     background: '#4d7d2c',
     // The sun: far enough to light everything evenly, with crisp shadows.

@@ -70,6 +70,8 @@ export class Picture {
   private shadowParts: (Box2 | 'all')[] = []
   /** Whether anything has ever been drawn into the shadow map. */
   private shadowed = false
+  /** Where whatever can't move is on the screen, for as long as the view doesn't change. Null reaches behind the viewer. */
+  private places = new Map<Mesh, Box2 | null>()
   /** The size and sharpness it was last given. */
   private shape = ''
 
@@ -87,6 +89,9 @@ export class Picture {
     this.renderer.shadowMap.type = PCFShadowMap
     // Lights never move, so shadows are only redrawn when a card does.
     this.renderer.shadowMap.autoUpdate = false
+    // three.js would go by material, but every card has its own, and those in a hand cover each other.
+    this.renderer.setOpaqueSort((a, b) =>
+      a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || (a.renderOrder > 0 ? a.material.id - b.material.id : 0) || a.z - b.z || a.id - b.id)
     lamp.shadow.camera.layers.set(CASTERS)
     this.splitShadows()
     void fetchReflections().catch(() => {})
@@ -185,6 +190,7 @@ export class Picture {
   paint(patches: Patch[] | null, { shadows, glow }: Changes, unseen = false): boolean {
     const { renderer, buffer, bloom, output, mask } = this
     const size = renderer.getSize(new Vector2())
+    if (!patches) this.places.clear()
     const freshGlow = buffer !== null && typeof glow === 'object' ? glow : null
     // Phones draw straight to the canvas, and there every part costs as much as all of it.
     const parts = patches && (buffer ? grouped(patches, (p) => boxAround([p], new Box2(), size), APART) : [{ things: patches }])
@@ -197,11 +203,11 @@ export class Picture {
     const together = freshGlow !== null || glow === 'fresh'
     const show = (part: Box2 | null) => {
       output.glow = glow === 'none' ? null : bloom.glow
-      output.parts = part && mask.openings
+      output.parts = part && mask.geometry
       const { x, y } = (part ?? new Box2(new Vector2(), size)).getSize(new Vector2())
       renderer.setScissor(part?.min.x ?? 0, part?.min.y ?? 0, x, y)
       renderer.setScissorTest(part !== null)
-      renderer.autoClear = false
+      this.block()
       output.render(renderer, buffer!, buffer!, 0, false)
       renderer.autoClear = true
     }
@@ -217,6 +223,17 @@ export class Picture {
     }
     if (together || !parts || parts.length === 0) show(null)
     return true
+  }
+
+  /** Has the depth buffer say that something right in front of the viewer hides everything. */
+  private block(): void {
+    const { renderer } = this
+    const { depth } = renderer.state.buffers
+    renderer.autoClear = false
+    depth.setMask(true)
+    depth.setClear(0)
+    renderer.clear(false, true, false)
+    depth.setClear(1)
   }
 
   /** Renders everything in one part of the picture, or all of it, but doesn't show it yet if there is a buffer for it. Returns whether it was only the part. */
@@ -239,6 +256,7 @@ export class Picture {
       renderer.setScissor(min.x, min.y, max.x - min.x, max.y - min.y)
       renderer.setScissorTest(partly)
     }
+    if (partly) this.block()
     renderer.render(scene, this.camera)
     renderer.setRenderTarget(null)
     scene.background = background
@@ -254,6 +272,7 @@ export class Picture {
    */
   async paintInTurns(glow: 'none' | 'fresh', wanted: () => boolean): Promise<boolean> {
     const { x: width, y: height } = this.renderer.getSize(new Vector2())
+    this.places.clear()
     const { canvas, buffer } = this
     // Without a buffer to collect them in, the strips go straight to the canvas.
     if (!buffer) canvas.style.visibility = 'hidden'
@@ -353,11 +372,11 @@ export class Picture {
     }
     mask.close()
     mask.visible = true
-    renderer.autoClear = false
     // For the canvas. The other target is this small anyway.
     renderer.setScissor(0, 0, 1, 1)
     renderer.setScissorTest(true)
     renderer.setRenderTarget(this.aside)
+    this.block()
     renderer.render(scene, this.camera)
     renderer.setRenderTarget(null)
     renderer.autoClear = true
@@ -421,7 +440,11 @@ export class Picture {
     const skipped: Mesh[] = []
     this.scene.traverseVisible((o) => {
       if (!(o instanceof Mesh) || !o.frustumCulled) return
-      const box = boundsOf(o, toPixels, camera.matrixWorldInverse)
+      let box = this.places.get(o)
+      if (box === undefined) {
+        box = boundsOf(o, toPixels, camera.matrixWorldInverse)
+        if (!o.matrixAutoUpdate && o.parent !== this.scene) this.places.set(o, box)
+      }
       if (box && !near.some((n) => n.intersectsBox(box))) skipped.push(o)
     })
     for (const mesh of skipped) mesh.layers.disable(0)

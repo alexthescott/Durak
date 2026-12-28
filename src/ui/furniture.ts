@@ -9,11 +9,17 @@ import { mergeStill } from './models'
 import type { Setting } from './settings'
 import type { Work } from './work'
 
-/** A table and its surroundings, and how much room everything standing on it takes up. */
+/** A table and its surroundings. */
 export interface Furniture {
   objects: Object3D[]
+  /** How much room everything standing on it takes up. */
   standing: Box3[]
+  /** Whether there is nothing but the flat top at this place: no rim, and nothing that grows over the edge. */
+  flat: (x: number, z: number) => boolean
 }
+
+/** How far in from the edge a rim can reach, and then some. */
+const EDGE = 0.5
 
 /** Builds a table. `portrait` is for upright phones, and `closeUp` gives only an endless top. */
 export function* buildFurniture(setting: Setting, portrait: boolean, closeUp: boolean): Work<Furniture> {
@@ -26,6 +32,11 @@ export function* buildFurniture(setting: Setting, portrait: boolean, closeUp: bo
   for (const finish of finishes) finish?.begin?.()
   yield
   for (const finish of finishes) if (finish?.ahead) yield* finish.ahead()
+
+  const flat = (x: number, z: number) => {
+    const [across, down] = [Math.abs(x) / (rx - EDGE), Math.abs(z) / (rz - EDGE)]
+    return closeUp || (shape === 'oval' ? Math.hypot(across, down) : Math.max(across, down)) < 1
+  }
 
   /** The outline of the top, or of something laid `inset` from its edge. */
   const trace = <T extends Path>(path: T, inset = 0): T => {
@@ -51,7 +62,7 @@ export function* buildFurniture(setting: Setting, portrait: boolean, closeUp: bo
   // Everything is drawn front to back, so nothing is shaded only to be covered up.
   surface.renderOrder = 3
   out.push(surface)
-  if (closeUp) return { objects: out, standing: [] }
+  if (closeUp) return { objects: still(out), standing: [], flat }
   yield
 
   for (const { material, inset, width } of trim) {
@@ -101,7 +112,16 @@ export function* buildFurniture(setting: Setting, portrait: boolean, closeUp: bo
   }
   const standing = things.map((thing) => new Box3().setFromObject(thing))
   out.push(...mergeStill(things))
-  return { objects: out, standing }
+  return { objects: still(out), standing, flat }
+}
+
+/** Nothing here ever moves again, so three.js needn't check every time. */
+function still(objects: Object3D[]): Object3D[] {
+  for (const object of objects) {
+    object.updateMatrixWorld()
+    object.matrixAutoUpdate = object.matrixWorldAutoUpdate = false
+  }
+  return objects
 }
 
 export class Lights {
