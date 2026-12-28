@@ -12,7 +12,8 @@ const start: Game = {
     { id: 'c', hand: ['Clubs10', 'Clubs11', 'Clubs12', 'Clubs13', 'Clubs14', 'Spades11'], done: false },
   ],
 }
-const heard = (before: Game | undefined, now: Game) => cuesFor(before && viewFor(before, 'c'), viewFor(now, 'c')).map((c) => c.sound)
+const heard = (before: Game | undefined, now: Game, me = 'c') =>
+  cuesFor(before && viewFor(before, me), viewFor(now, me), me).map((c) => c.sound)
 const opened = play(start, 'a', { type: 'attack', bout: 1, card: 'Clubs5', defender: 'b' })
 const after = (action: Action, id = 'b') => play(opened, id, action)
 
@@ -34,10 +35,17 @@ describe('the sounds of the table', () => {
     expect(heard(undefined, opened)).toEqual([])
   })
   it('begin with the deal, also after another game', () => {
-    expect(cuesFor(undefined, viewFor(start, 'c'))).toEqual([{ sound: 'deal', at: 150, cards: 18 }])
+    expect(cuesFor(undefined, viewFor(start, 'c'), 'c')).toEqual([{ sound: 'deal', at: 150, cards: 18 }])
     const over: Game = { ...start, bout: 9, over: { durak: 'a' } }
     expect(heard(over, start)).toEqual(['deal'])
-    expect(heard({ ...over, over: undefined }, over)).toEqual(['fool'])
-    expect(heard({ ...over, over: undefined }, { ...over, over: { durak: null } })).toEqual([])
+  })
+  it('end with a sad trombone for the fool, and only for the fool', () => {
+    const playing: Game = { ...start, bout: 9 }
+    const lost: Game = { ...playing, over: { durak: 'a' } }
+    expect(heard(playing, lost, 'a')).toEqual(['cap', 'fool'])
+    expect(heard(playing, lost, 'b')).toEqual(['cap'])
+    expect(heard(playing, lost, 'someone watching')).toEqual(['cap'])
+    expect(heard(lost, lost, 'a')).toEqual([])
+    expect(heard(playing, { ...playing, over: { durak: null } })).toEqual([])
   })
 })

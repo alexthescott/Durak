@@ -5,7 +5,7 @@ import { isOn, speaker } from './device'
 import { playRecording } from './recordings'
 import type { Kind } from './recordings'
 
-export type Sound = 'deal' | 'draw' | 'attack' | 'defend' | 'bounce' | 'swap' | 'taking' | 'clear' | 'take' | 'fool'
+export type Sound = 'deal' | 'draw' | 'attack' | 'defend' | 'bounce' | 'swap' | 'taking' | 'clear' | 'take' | 'cap' | 'fool'
 export interface Cue {
   sound: Sound
   /** Milliseconds from now, to match how long the cards take to get there. */
@@ -21,9 +21,11 @@ const SWEPT = 260
 const DRAWN = 460
 /** When the fool's cap hits the table. */
 const CAP_LANDS = 1200
+/** Once the cap has stopped bouncing. */
+const TUNE = CAP_LANDS + 1000
 
-/** What can be heard when the game goes from one view to the next. */
-export function cuesFor(before: GameView | undefined, now: GameView): Cue[] {
+/** What `me` hears when the game goes from one view to the next. */
+export function cuesFor(before: GameView | undefined, now: GameView, me: string): Cue[] {
   if (!before || (before.over && !now.over)) {
     const dealt = now.bout === 1 && now.table.length === 0 && !now.over
     return dealt ? [{ sound: 'deal', at: 150, cards: now.players.reduce((n, p) => n + p.cards, 0) }] : []
@@ -45,7 +47,11 @@ export function cuesFor(before: GameView | undefined, now: GameView): Cue[] {
     const drawn = before.deck - now.deck
     if (drawn > 0) add('draw', DRAWN, drawn)
   }
-  if (now.over?.durak && !before.over) add('fool', CAP_LANDS)
+  if (now.over?.durak && !before.over) {
+    add('cap', CAP_LANDS)
+    // Only the fool gets the sad trombone. Everyone else got away.
+    if (now.over.durak === me) add('fool', TUNE)
+  }
   return cues
 }
 
@@ -91,12 +97,12 @@ const SOUNDS: Record<Sound, (play: Play, cards: number) => void> = {
     play('shove', 0, 0.55)
     play('place', 0.36, 0.5)
   },
-  // The cap lands, bounces twice with its bells ringing, and then a tune for the fool.
-  fool: (play) => {
+  // The cap lands and bounces twice with its bells ringing.
+  cap: (play) => {
     play('thud', 0, 0.8)
     for (const [at, loud] of [[0, 0.45], [0.42, 0.3], [0.68, 0.2]] as const) play('jingle', at, loud)
-    play('trombone', 1, 0.9)
   },
+  fool: (play) => play('trombone', 0, 0.9),
 }
 
 const VOICES: Record<Reaction, (play: Play) => void> = {

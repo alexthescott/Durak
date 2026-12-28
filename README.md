@@ -32,7 +32,7 @@ Click a card to play it, or drag it onto the table. To beat one of several attac
 
 When you play with other people, the button beside the menu lets you react: laugh, groan, gasp, clap slowly, raise a glass or tell someone to hurry up. It pops up at your seat on everyone's screen.
 
-At the end the fool's cap lands on whoever lost, with a few words about the game: the cards they were left with and who got out first. Everyone who isn't a computer also gets a fun fact about how they played, such as picking up the most cards, or getting the fewest trumps and still getting out first.
+At the end the fool's cap lands on whoever lost, with a few words about the game: the cards they were left with and who got out first. Only the loser hears the sad trombone. Everyone who isn't a computer also gets a fun fact about how they played, such as picking up the most cards, or getting the fewest trumps and still getting out first.
 
 The game works on phones, upright or on their side. You can also play all of it with a keyboard or a screen reader.
 

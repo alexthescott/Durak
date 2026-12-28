@@ -635,7 +635,7 @@ function showGame(game: GameView): void {
   if (news) toast(news)
   for (const line of [swapLine(lastGame, game, me, nameOf), stoppedLine(lastGame, game, me, nameOf)]) if (line) toast(line)
   lastBounce = bounce?.attack
-  playCues(cuesFor(lastGame, game))
+  playCues(cuesFor(lastGame, game, me))
 
   finishers = game.over ? finishers ?? view!.members.filter((m) => !m.bot).map((m) => m.id) : undefined
 
