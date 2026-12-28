@@ -151,6 +151,20 @@ try {
   await opener.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 5)
   log('played a card by clicking it on the table')
 
+  await sam.click('#react')
+  await sam.keyboard.press('Escape')
+  await sam.waitForSelector('#tray', { state: 'detached' })
+  await sam.click('#react')
+  await sam.click('#react-clap')
+  await sam.waitForSelector('.reaction .clap')
+  assert.equal(await sam.locator('#tray').count(), 0)
+  for (const p of [alex, kim]) {
+    await p.waitForSelector('.reaction .clap')
+    assert.equal(await p.textContent('#heard'), 'Sam claps slowly.')
+  }
+  await Promise.all(everyone.map((p) => p.waitForSelector('.reaction', { state: 'detached' })))
+  log('a reaction pops up for everyone, and goes away again')
+
   for (const [width, height] of [[844, 390], [390, 844], [568, 320], [560, 400]]) {
     await kim.setViewportSize({ width, height })
     // Everything is laid out again in the next frame or two.
@@ -185,6 +199,7 @@ try {
 
   await playUntil(everyone, async () => (await Promise.all(everyone.map(isOver))).every(Boolean))
   const results = await Promise.all(everyone.map((p) => p.textContent('.result h2')))
+  for (const p of everyone) assert.match(await p.textContent('.story'), /got out first\./)
   const fools = results.filter((r) => r === 'You are the durak').length
   assert.ok(fools === 1 || results.every((r) => r.startsWith('A draw')), results.join(' / '))
   log(`finished: ${results.join(' / ')}`)

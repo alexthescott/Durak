@@ -71,7 +71,8 @@ function inspect() {
   for (const el of shown('#labels > *')) if (!el.style.transform) out.push(`${name(el)} has no place on the table`)
   if (!modal) {
     // The panel of the lobby and of the result may cover names. Buttons to press come first there.
-    const boxes = shown('.controls button, .status, .top button, .seat, .deck, .lesson').map((el) => [el, el.getBoundingClientRect()])
+    // The reactions to choose from may cover names for as long as they are open.
+    const boxes = shown('.controls button, .status, .top .chip, .seat, .deck, .lesson').map((el) => [el, el.getBoundingClientRect()])
     boxes.forEach(([a, p], i) => {
       for (const [b, q] of boxes.slice(i + 1)) {
         if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${name(a)} overlaps ${name(b)}`)
@@ -150,7 +151,7 @@ async function arrange(page, code, change) {
   const [me, left, , , , right] = members.map((m) => m.id)
   members.slice(1).forEach((m, i) => { m.name = NAMES[i] })
   saved.value.speed = 'slow'
-  for (const k of ['taking', 'over', 'last', 'swap']) delete game[k]
+  for (const k of ['taking', 'over', 'last', 'swap', 'tally', 'known']) delete game[k]
   const mine = ['Hearts9', 'Spades12', 'Hearts14', 'Clubs2', 'Clubs9', 'Clubs11']
   const all = ['Spades', 'Hearts', 'Diamonds', 'Clubs'].flatMap((s) => Array.from({ length: 13 }, (_, i) => `${s}${i + 2}`))
   const played = ['Diamonds9', 'Diamonds10', 'Spades9', 'Spades10', 'Hearts10', 'Hearts12']
@@ -254,6 +255,13 @@ try {
       await arrange(page, code, ({ members }) => Object.assign(members[3], { bot: false, pub: members[3].id }))
       await page.waitForSelector('[id^=cover]')
       await everySize(page, 'someone offline', SIZES.filter((_, i) => i < 2 || i % 2 === 0))
+      await arrange(page, code, ({ members }) => {
+        Object.assign(members[3], { bot: true, pub: undefined })
+        Object.assign(members[1], { bot: false, pub: members[1].id })
+      })
+      await page.click('#react')
+      await page.waitForSelector('#tray')
+      await everySize(page, 'choosing a reaction')
     },
     async (page) => {
       const code = await host(page)
@@ -311,9 +319,14 @@ try {
         members.push({ ...gone, id: 'newcomer', name: 'Late' })
         game.table = []
         game.over = { durak: me }
+        // As long a story as there can be.
+        game.players[0].hand = ['Diamonds12', 'Diamonds13']
+        game.finished = [members[2].id]
+        game.tally = { [me]: { most: 12, beaten: 0, bounces: 0 } }
         room.durak = members[0].name
         members.forEach((m, i) => { m.losses = i + 3 })
       })
+      assert.match(await page.textContent('.story'), /queen of diamonds and the king of diamonds.* got out first.* 12 cards in one go/)
       await everySize(page, 'result')
 
       await arrange(page, code, ({ game, members, me }) => {

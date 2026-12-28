@@ -43,7 +43,7 @@ body {
 #table { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
 /* Zoomed in, pinches on the table go to the page, so that it can always be zoomed out again. */
 .zoomed #table { touch-action: manipulation !important; }
-#labels, #ui { position: absolute; inset: 0; pointer-events: none; }
+#labels, #reactions, #ui { position: absolute; inset: 0; pointer-events: none; }
 #ui button, #ui input, #ui form, #ui a, #labels button, .panel, .home { pointer-events: auto; }
 
 /* At its largest it is as wide as the form below it. */
@@ -151,11 +151,19 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 /* The list can be longer than the screen. Dealing should never need scrolling to. */
 .lobby > .row:last-child { position: sticky; bottom: -20px; margin: 0 -22px -20px; padding: 10px 22px 20px; background: var(--panel); }
 .result { justify-items: center; text-align: center; width: min(460px, calc(100% - 24px)); }
+.result .story { color: var(--soft); text-wrap: balance; }
 .result h2 { font-size: max(min(8.2vw, 30px), min(5vw, 44px)); }
 
 /* In play */
 .top { position: absolute; inset: calc(10px + var(--top)) calc(12px + var(--right)) auto calc(12px + var(--left)); display: flex; justify-content: space-between; }
-.top #menu { margin-left: auto; }
+.chips { display: flex; gap: 8px; margin-left: auto; }
+/* Emoji look different on every device, but everyone has some. */
+#react, #tray button, .reaction { font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', var(--font); line-height: 1; }
+#react { padding: 4px 11px; font-size: 19px; }
+#react[aria-expanded='true'] { border-color: var(--accent); }
+#tray { position: absolute; right: 0; top: 46px; display: flex; flex-wrap: wrap; width: max-content; max-width: 100%; gap: 2px; padding: 4px; border-radius: var(--sheet); background: var(--panel); box-shadow: 0 6px 24px #0008; z-index: 4; }
+#tray button { width: 45px; min-height: 46px; padding: 0; font-size: 27px; background: none; border-color: transparent; }
+#tray button:hover { background: var(--control); }
 .chip { min-height: 40px; padding: 4px 14px 6px; font-size: 16px; font-weight: 500; background: var(--veil); border-color: transparent; }
 .chip strong { letter-spacing: 0.05em; }
 .banner { position: absolute; top: calc(58px + var(--top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 8px 16px 10px; border-radius: var(--corner); background: #5a1d27; z-index: 2; text-align: center; }
@@ -214,6 +222,22 @@ input::placeholder { color: color-mix(in srgb, #fff 62%, var(--shade)); opacity:
 .deck { display: flex; align-items: center; gap: 7px; font-size: 16px; color: var(--soft); white-space: nowrap; padding: 3px 11px 5px; border-radius: var(--corner); background: var(--veil); }
 .suit { width: 20px; height: 20px; fill: var(--paper); }
 .suit.hearts, .suit.diamonds { fill: var(--red); }
+
+/* A reaction pops up, stays a moment and floats off. reactions.ts takes it away after the same time. */
+.reaction { position: absolute; left: 0; top: 0; }
+.reaction span { position: absolute; left: 0; bottom: 0; display: block; margin-left: -28px; width: 56px; text-align: center; font-size: 46px; filter: drop-shadow(0 3px 5px #0009); animation: pop 2.6s both; }
+.reaction .laugh { animation: pop 2.6s both, shake 0.22s 0.3s 6; }
+.reaction .clap { animation: pop 2.6s both, clap 0.55s 0.05s 3; }
+.reaction .hurry { animation: pop 2.6s both, shake 0.5s 0.3s 3; }
+@keyframes pop {
+  0% { opacity: 0; transform: translateY(16px) scale(0.3); }
+  9% { opacity: 1; transform: translateY(0) scale(1.18); }
+  14%, 78% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-26px); }
+}
+/* These use other properties than the one above, so that both can run at once. */
+@keyframes shake { 25% { rotate: -9deg; } 75% { rotate: 9deg; } }
+@keyframes clap { 0% { scale: 1.25; } 35%, 100% { scale: 1; } }
 
 #toast {
   position: absolute; left: 50%; top: calc(62px + var(--top)); transform: translate(-50%, -8px);
@@ -295,6 +319,7 @@ dialog h3 + p { color: var(--soft); }
   .deck .suit { width: 16px; height: 16px; }
 }
 @media (max-width: 340px) { .picker button { font-size: 14px; padding-inline: 0; } }
+@media (max-width: 300px) { .picker { gap: 2px; } .picker button { font-size: 12.5px; } }
 @media (max-height: 560px) and (min-aspect-ratio: 4/5) {
   h1 { font-size: 72px; }
   .home .lede { margin: 14px 0 10px; font-size: 17px; }
@@ -348,4 +373,7 @@ dialog h3 + p { color: var(--soft); }
 @media (max-height: 340px) and (min-width: 540px) {
   .deck i { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  .reaction span { animation: none !important; }
+}

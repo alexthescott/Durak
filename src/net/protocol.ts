@@ -5,6 +5,7 @@ import type { Level, Speed } from '../engine/bot'
 import type { Action, Game } from '../engine/game'
 import type { GameView } from '../engine/view'
 import type { DeckId, ThemeId } from '../themes'
+import type { Reaction } from './reactions'
 
 export interface MemberView {
   id: string
@@ -47,6 +48,7 @@ export type GuestMessage =
   | { t: 'act'; n: number; action: Action }
   /** Takes their seat back from the computer. */
   | { t: 'back' }
+  | { t: 'react'; what: Reaction }
   | { t: 'leave' }
   /** "I am here and can host": the answer to an offer. */
   | { t: 'accept' }
@@ -56,6 +58,8 @@ export type GuestMessage =
 export type HostMessage =
   | { t: 'state'; view: RoomView; acked: number; error?: string }
   | { t: 'pong' }
+  /** Someone at the table laughed, groaned and so on. Sent once: if it gets lost, the moment has passed anyway. */
+  | { t: 'reaction'; from: string; what: Reaction }
   | { t: 'full' }
   | { t: 'removed' }
   | { t: 'closed' }
@@ -132,10 +136,14 @@ export interface Room {
   act(action: Action): void
   /** Takes your seat back from the computer. */
   back(): void
+  /** Shows everyone else at the table a reaction. Returns whether it was sent: too many in a row are not. */
+  react(what: Reaction): boolean
   leave(): void
   /** Called about once a second. */
   tick(): void
   onChange: () => void
+  /** Someone else reacted. */
+  onReaction: (from: string, what: Reaction) => void
   onError: (message: string) => void
 }
 

@@ -121,6 +121,14 @@ export class Layout {
     }
   }
 
+  /** Where the fool's cap lands: on the cards the durak is left with, or in the middle of the table if that is you. */
+  capSpot(id: string): { x: number; y: number; z: number; size: number } {
+    const i = this.seats.indexOf(id)
+    if (i < 1) return { x: 0, y: 0, z: this.portrait ? 0.9 : 0.6, size: this.portrait ? 0.9 : 1.1 }
+    const { x, z } = this.seatPosition(i)
+    return this.portrait ? { x, y: 0.42, z: z + 0.05, size: 0.44 } : { x, y: 0.62, z: z + 0.05, size: 0.62 }
+  }
+
   pileScale(): number {
     return this.portrait ? 0.78 : 1
   }

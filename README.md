@@ -20,13 +20,19 @@ There are five decks: Jester, Sunburst, Daisies, Porcelain, and Black and gold. 
 2. Choose **Copy invite link** and send it, or read out the six-character room code.
 3. Pick a table and cards, fill empty seats with computer players if you like, and choose **Deal**.
 
-Computer players get a name at random from a list of a thousand, and come in four levels: Beginner, Easy, Medium and Hard. The lower the level, the more often they waste a trump, miss a chance to add a card, or take cards they could have beaten. They play at one of three speeds: Fast, Medium (the default) or Slow, which means thinking for about 1, 3 or 5 seconds before each move. The host picks one level and one speed for all of them.
+Computer players get a name at random from a list of a thousand, and come in five levels: Beginner, Easy, Medium, Hard and Expert. Up to Hard, the lower the level, the more often they waste a trump, miss a chance to add a card, or take cards they could have beaten. They play at one of three speeds: Fast, Medium (the default) or Slow, which means thinking for about 1, 3 or 5 seconds before each move. The host picks one level and one speed for all of them.
+
+The Expert remembers every card that has been played or picked up, and tries out how the game could go on before each move. It doesn't cheat: it knows only what you would know if you never forgot a card. With two players it loses about half as often as Hard does.
 
 The host can change the speed from the menu at any time, but the table, the cards and the level only between games.
 
 **How to play**, on the front page and in the menu, teaches the rules one page at a time while the cards on the table act them out. The last page sums up a whole round, for playing with a pack of your own.
 
-Click a card to play it, and drag the table to look around. If you reload the page, you keep your seat. Under **Your settings** in the menu you can turn on a sound for when it is your turn. Two other settings are on to begin with: the game passes for you when you have nothing to add, and it highlights the cards you can play.
+Click a card to play it, and drag the table to look around. If you reload the page, you keep your seat. Under **Your settings** in the menu you can turn on a sound for when it is your turn. Three other settings are on to begin with: you can hear the cards on the table, the game passes for you when you have nothing to add, and it highlights the cards you can play.
+
+When you play with other people, the button beside the menu lets you react: laugh, groan, gasp, clap slowly, raise a glass or tell someone to hurry up. It pops up at your seat on everyone's screen.
+
+At the end the fool's cap lands on whoever lost, with a few words about the game: the cards they were left with, who got out first, and who picked up the biggest pile.
 
 The game works on phones, upright or on their side. You can also play all of it with a keyboard or a screen reader.
 
@@ -99,9 +105,9 @@ Three.js draws the table with physically based materials, one lamp with soft sha
 
 | Path | Contents |
 | --- | --- |
-| `src/engine` | Rules, per-player views and the computer player. Doesn't use the network or graphics. |
+| `src/engine` | Rules, per-player views and the computer players. `moves.ts` is how Hard plays, `bot.ts` makes the lower levels slip up, and `expert.ts` looks ahead. Doesn't use the network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
-| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
+| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards. `sound.ts` makes every sound from noise and tones, so there are no audio files. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
 | `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the tables, and draws the icons. |
 | `test`, `e2e` | Unit tests, and browser tests of a full game, a careless player, every screen at many sizes, and playing from the home screen. |
 

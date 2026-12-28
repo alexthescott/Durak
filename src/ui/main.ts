@@ -11,6 +11,8 @@ import { CODE_LENGTH, cleanCode, isCode, typedCode } from '../net/crypto'
 import { HostRoom } from '../net/host'
 import type { GuestRoom } from '../net/guest'
 import type { MemberView, Room } from '../net/protocol'
+import { REACTIONS } from '../net/reactions'
+import type { Reaction } from '../net/reactions'
 import { DECKS, DECK_IDS, THEMES, THEME_IDS, asDeck, asTheme } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
 import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, lastRoom, resumeHost, wasSeated } from '../net/session'
@@ -21,12 +23,15 @@ import { allowSound, canShare, isOn, keepAwake, nudge, setPref, share } from './
 import type { Pref } from './device'
 import { h, render } from './dom'
 import { deckTag, followView, gameRole, seatTag, showLabels } from './labels'
+import type { Screen } from './layout'
 import { Lesson } from './lesson'
+import { clearReactions, followReactions, popUp, reactionTray } from './reactions'
 import { PAGES } from './rules'
 import { tablePicture } from './previews'
 import { SETTINGS } from './settings'
+import { cuesFor, playCues, playReaction } from './sound'
 import { TableScene } from './table'
-import { bounceLine, boutLine, cardCount, playLines, statusLine, stoppedLine, swapLine, tableLines } from './text'
+import { bounceLine, boutLine, cardCount, playLines, statusLine, stoppedLine, storyLines, swapLine, tableLines } from './text'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const ui = $('ui')
@@ -44,6 +49,10 @@ let lastGame: GameView | undefined
 let lastPlays: string[] = []
 let wasMyMove = false
 let wasTaking = false
+/** The reactions to choose from are showing. */
+let reacting = false
+/** Everyone who has been in the room, for talking about them once they have left. */
+const names = new Map<string, string>()
 /** The lesson on how to play, while it is open. It has the table to itself, even during a game. */
 let lesson: Lesson | null = null
 /** Where someone who stops halfway picks the lesson up again. */
@@ -178,10 +187,9 @@ function toggle(pref: Pref, label: string): HTMLElement {
       onchange: (e: Event) => {
         setPref(pref, (e.target as HTMLInputElement).checked)
         // So that turning the sound on also shows what it sounds like.
-        if (pref === 'nudge') {
-          allowSound()
-          setTimeout(nudge, 100)
-        }
+        allowSound()
+        if (pref === 'nudge') setTimeout(nudge, 100)
+        if (pref === 'sounds') setTimeout(() => playCues([{ sound: 'attack', at: 0 }, { sound: 'defend', at: 250 }]), 100)
         update()
       },
     }),
@@ -197,6 +205,7 @@ function showHome(message = ''): void {
   speak()
   document.title = 'Durak'
   render(labels)
+  clearReactions()
   applyTheme('classic')
   const invited = codeInUrl()
 
@@ -288,7 +297,8 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
   }
   if (!opened) return showHome()
   selected = null
-  wasMyMove = false
+  wasMyMove = reacting = false
+  names.clear()
   catchUp(opened.view?.game)
   searchingSince = Date.now()
   history.replaceState(null, '', `#${opened.code}`)
@@ -305,6 +315,7 @@ function catchUp(game: GameView | undefined): void {
 function sitIn(next: Room): void {
   room = next
   room.onChange = update
+  room.onReaction = showReaction
   room.onError = (message) => {
     toast(message)
     update()
@@ -333,7 +344,7 @@ function leave(): void {
 }
 
 const member = (id: string): MemberView | undefined => room?.view?.members.find((m) => m.id === id)
-const nameOf = (id: string): string => member(id)?.name ?? 'Someone'
+const nameOf = (id: string): string => member(id)?.name ?? names.get(id) ?? 'Someone'
 
 function update(): void {
   show()
@@ -359,6 +370,7 @@ function show(): void {
     history.replaceState(null, '', location.pathname)
     return showHome(reason)
   }
+  for (const m of view?.members ?? []) names.set(m.id, m.name)
   if (lesson) {
     keepAwake(room.isHost)
     if (view) applyTheme(asTheme(view.theme), asDeck(view.deck))
@@ -417,8 +429,41 @@ function topBar(withCode = true): HTMLElement {
   return h('header', { class: 'top' },
     withCode && h('button', { id: 'invite', class: 'chip', title: 'Copy the invite link', onclick: () => void copyInvite(room!.code) },
       'Room ', h('strong', {}, room!.code)),
-    h('button', { id: 'menu', class: 'chip', onclick: showMenu }, 'Menu'),
+    h('div', { class: 'chips' },
+      canReact() && h('button', {
+        id: 'react', class: 'chip', 'aria-label': 'React', title: 'React', 'aria-expanded': String(reacting),
+        onclick: () => { reacting = !reacting; update() },
+      }, REACTIONS.laugh.face),
+      h('button', { id: 'menu', class: 'chip', onclick: showMenu }, 'Menu')),
+    reacting && canReact() && reactionTray(react),
   )
+}
+
+/** Computers don't laugh back, so this is only for when there are other people. */
+const canReact = (): boolean =>
+  room!.status === 'joined' && Boolean(room!.view?.game) && room!.view!.members.some((m) => m.id !== room!.me && !m.bot)
+
+function react(what: Reaction): void {
+  reacting = false
+  if (room!.react(what)) showReaction(room!.me, what)
+  update()
+}
+
+function showReaction(from: string, what: Reaction): void {
+  const game = room?.view?.game
+  if (lesson || document.hidden || !game) return
+  const mine = from === room!.me
+  // Someone who joined since the deal has no seat yet.
+  if (!mine && !game.players.some((p) => p.id === from)) return void toast(`${nameOf(from)} ${REACTIONS[what].does}`)
+  popUp(from, mine ? null : nameOf(from), what, mine ? myPlace : () => table.seatOnScreen(from))
+  playReaction(what)
+}
+
+/** Just above your buttons, or whatever else is there. */
+function myPlace(): Screen {
+  const stage = $('stage').getBoundingClientRect()
+  const top = ui.querySelector('.controls, .result')?.getBoundingClientRect().top ?? stage.bottom - 200
+  return { x: stage.width / 2, y: top - stage.top - 8 }
 }
 
 /** People the host sent away, in case that was a mistake. */
@@ -559,6 +604,7 @@ function showGame(game: GameView): void {
   if (news) toast(news)
   for (const line of [swapLine(lastGame, game, me, nameOf), stoppedLine(lastGame, game, me, nameOf)]) if (line) toast(line)
   lastBounce = bounce?.attack
+  playCues(cuesFor(lastGame, game))
 
   const myMove = callPlayer(game, options)
   // The toast announces bounces, trades, cards that stop someone taking, and finished rounds.
@@ -566,7 +612,7 @@ function showGame(game: GameView): void {
   if (lastGame?.bout !== game.bout || JSON.stringify(lastGame.table) !== JSON.stringify(game.table)) {
     lastPlays = playLines(lastGame, game, me, nameOf)
   }
-  if (game.over) speak(resultTitle(game))
+  if (game.over) speak(resultTitle(game), ...storyLines(game, me, nameOf))
   else speak(...lastPlays, statusLine(game, me, options, selected, nameOf))
   lastGame = game
 
@@ -678,6 +724,7 @@ function result(game: GameView): HTMLElement {
   const host = room instanceof HostRoom ? room : null
   return h('section', { class: 'panel result' },
     h('h2', {}, resultTitle(game)),
+    h('p', { class: 'story' }, storyLines(game, room!.me, nameOf).join(' ')),
     losers.length > 0 && h('p', { class: 'tally' }, 'Times the fool: ', losers.map((m) => `${m.name} ${m.losses}`).join(', ')),
     host
       ? h('div', { class: 'row' },
@@ -746,6 +793,7 @@ function showMenu(): void {
       ...removedPeople(host)),
     h('h3', {}, 'Your settings'),
     h('div', {},
+      toggle('sounds', 'Sounds of the table'),
       toggle('nudge', 'vibrate' in navigator && canShare() ? 'Sound and buzz when it is your turn' : 'Play a sound when it is your turn'),
       toggle('autopass', 'Pass when you have nothing to add'),
       toggle('highlight', 'Highlight the cards you can play')),
@@ -790,6 +838,8 @@ function showLesson(): void {
   const { title } = document
   dealtBefore = Boolean(room?.view?.game)
   selected = null
+  reacting = false
+  clearReactions()
   lesson = new Lesson(lessonPage, {
     table, toast, speak, openDialog,
     leave: room ? 'Back to the table' : 'Close',
@@ -843,13 +893,24 @@ async function start(): Promise<void> {
     return
   }
   playAtTable()
-  table.onView = followView
+  table.onView = () => {
+    followView()
+    followReactions()
+  }
   table.titleTop = () => document.querySelector('.home h1')?.getBoundingClientRect().top ?? Infinity
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && selected && !dialog.open) {
-      selected = null
+    if (e.key === 'Escape' && (selected || reacting) && !dialog.open) {
+      // One thing at a time, the last one opened first.
+      if (reacting) reacting = false
+      else selected = null
       update()
     }
+  })
+  // Pressing anywhere else puts the reactions away.
+  addEventListener('pointerdown', (e) => {
+    if (!reacting || (e.target as Element).closest?.('#tray, #react')) return
+    reacting = false
+    if (room) update()
   })
   // A page that has been zoomed in, by accident or not, can be zoomed out again anywhere. Normally the
   // table keeps pinches to itself.

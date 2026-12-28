@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { optionsFor } from '../src/engine/view'
 import type { GameView } from '../src/engine/view'
-import { playLines, statusLine, stoppedLine, swapLine, tableLines } from '../src/ui/text'
+import { playLines, statusLine, stoppedLine, storyLines, swapLine, tableLines } from '../src/ui/text'
 
 const nameOf = (id: string) => ({ a: 'Ann', b: 'Ben', c: 'Cat' })[id]!
 const view = (table: GameView['table'], bout = 1): GameView => ({
@@ -54,5 +54,26 @@ describe('the table in words', () => {
     expect(swapLine(before, after, 'a', nameOf)).toBe('Cat swapped the 2 of hearts for the king of hearts')
     expect(swapLine(before, after, 'c', nameOf)).toBeNull()
     expect(swapLine(after, after, 'a', nameOf)).toBeNull()
+  })
+})
+
+describe('the story of a game', () => {
+  const none = { most: 0, beaten: 0, bounces: 0 }
+  const over = (story: GameView['story'], finished = ['c', 'a']): GameView => ({ ...view([]), deck: 0, over: { durak: 'b' }, finished, story })
+
+  it('is only told once it is over', () => {
+    expect(storyLines(view([]), 'a', nameOf)).toEqual([])
+  })
+  it('names the last cards, who got out first, and the biggest pile', () => {
+    const tally = { a: { ...none, bounces: 4 }, b: { ...none, most: 9 } }
+    expect(storyLines(over({ tally, left: ['Hearts7'] }), 'c', nameOf)).toEqual([
+      'Left holding the 7 of hearts.', 'You got out first.', 'Ben took 9 cards in one go.',
+    ])
+  })
+  it('finds something else to say when nobody took much', () => {
+    const tell = (tally: NonNullable<GameView['story']>['tally']) => storyLines(over({ tally, left: ['Hearts7', 'Clubs9'] }), 'b', nameOf)
+    expect(tell({ a: { ...none, bounces: 3 } })).toEqual(['Left holding the 7 of hearts and the 9 of clubs.', 'Cat got out first.', 'Ann bounced 3 attacks.'])
+    expect(tell({ b: { ...none, beaten: 8 } }).at(-1)).toBe('You beat 8 cards, more than anyone.')
+    expect(tell({})).toHaveLength(2)
   })
 })

@@ -46,6 +46,10 @@ const TALLEST = 2.1
 /** Anything lower than this, like the rim of the table, can be anywhere. */
 const LOWEST = 0.35
 
+/** How far the horns of the fool's cap reach up, and away from the camera, at full size. */
+const HORN_UP = 1.5
+const HORN_BACK = 0.75
+
 /** Width of the four cards on the front page, in table units, before scaling. */
 const SPREAD = 3.7
 const cornersOf = (card: Mesh): Vector3[] => CORNERS.map((c) => c.clone().applyMatrix4(card.matrixWorld))
@@ -263,7 +267,8 @@ export class TableScene {
   /** `deal` says whether a new game may begin with the cards being dealt, `highlight` whether to show what can be played. */
   update(game: GameView, me: string, options: Options, selected: Card | null, deal = true, highlight = true): void {
     const before = this.game
-    const fresh = !before || game.bout < before.bout || (before.over !== undefined && !game.over)
+    // Someone who was away for a whole game goes straight from one ending to the next.
+    const fresh = !before || game.bout < before.bout || (before.over !== undefined && before.over.durak !== game.over?.durak)
     if (fresh) this.clear()
     this.leaveCloseUp()
     this.me = me
@@ -824,16 +829,19 @@ export class TableScene {
     this.redraw()
   }
 
-  /** Puts the fool's cap where it is `t` seconds after being let go. Returns false once it lies still. */
+  /** Puts the fool's cap where it is `t` seconds after being let go above the durak's seat. Returns false once it lies still. */
   private poseCap(t: number): boolean {
-    const z = this.layout.portrait ? 0.9 : 0.6
+    const { x, y: floor, z: seat, size } = this.layout.capSpot(this.game?.over?.durak ?? '')
+    // The far seats are close to the edge of the screen, so there it lands a little nearer, where all of it can be seen.
+    let z = seat
+    while (z < seat + 1.5 && this.view.toScreen(new Vector3(x, floor + HORN_UP * size, z - HORN_BACK * size)).y < this.layout.top + 6) z += 0.05
     if (t < 0) {
-      this.cap.position.set(0, 30, z)
+      this.cap.position.set(x, 30, z)
       return true
     }
     // Falls, squashes, and bounces twice.
     const fall = 0.5
-    const bounces = [[0.42, 1.1], [0.26, 0.35]] as const
+    const bounces = [[0.42, size], [0.26, 0.32 * size]] as const
     let y = 0
     let left = t - fall
     if (left < 0) y = 9 * (1 - (t / fall) ** 2)
@@ -848,8 +856,7 @@ export class TableScene {
     }
     const done = t > fall + 0.68 + 0.2
     const squash = done || y > 0.05 || t < fall ? 0 : 0.12 * Math.exp(-(t - fall) * 5)
-    const size = this.layout.portrait ? 0.9 : 1.1
-    this.cap.position.set(0, y, z)
+    this.cap.position.set(x, floor + y, z)
     this.cap.rotation.y = 0.4 + Math.max(0, fall - t) * 5
     this.cap.scale.set(size * (1 + squash), size * (1 - squash * 1.6), size * (1 + squash))
     return !done

@@ -3,6 +3,8 @@
 const PREFS = {
   /** A sound, and a buzz on phones, when it becomes your turn. */
   nudge: 'durak:nudge',
+  /** Cards, reactions and the fool's cap can be heard. */
+  sounds: 'durak:sounds',
   /** Say "nothing to add" by itself when there is nothing to add. */
   autopass: 'durak:autopass',
   /** Make the cards that can be played stand out from the rest of the hand. */
@@ -11,7 +13,7 @@ const PREFS = {
 export type Pref = keyof typeof PREFS
 
 /** What is on until the player says otherwise. */
-const ON_AT_FIRST: readonly Pref[] = ['autopass', 'highlight']
+const ON_AT_FIRST: readonly Pref[] = ['sounds', 'autopass', 'highlight']
 
 export const isOn = (pref: Pref): boolean => {
   const chosen = localStorage.getItem(PREFS[pref])
@@ -35,10 +37,14 @@ let audio: AudioContext | undefined
 
 /** Browsers only allow sound after the player has touched the page. Call this when they do. */
 export function allowSound(): void {
-  if (!isOn('nudge') || !('AudioContext' in window)) return
+  if (!(isOn('nudge') || isOn('sounds')) || !('AudioContext' in window)) return
   audio ??= new AudioContext()
-  if (audio.state === 'suspended') void audio.resume().catch(() => {})
+  // Not only 'suspended': on iPhones a call leaves it 'interrupted'.
+  if (audio.state !== 'running') void audio.resume().catch(() => {})
 }
+
+/** Where sounds go, once the browser allows any. */
+export const speaker = (): AudioContext | undefined => (audio?.state === 'running' ? audio : undefined)
 
 /** Two soft knocks, like someone tapping the table. */
 export function nudge(): void {

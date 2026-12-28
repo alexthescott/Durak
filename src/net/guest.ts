@@ -2,6 +2,8 @@ import type { Action } from '../engine/game'
 import type { Identity, RoomSecret } from './crypto'
 import { Channel, guestTopic, hostTopic } from './protocol'
 import type { GuestMessage, HandedRoom, HostMessage, Received, Room, RoomStatus, RoomView } from './protocol'
+import { REACT_EVERY, asReaction } from './reactions'
+import type { Reaction } from './reactions'
 import type { Relay } from './relay'
 
 const PING_EVERY = 4_000
@@ -15,6 +17,7 @@ export class GuestRoom implements Room {
   view: RoomView | null = null
   takeEnds: number | undefined
   onChange = () => {}
+  onReaction: Room['onReaction'] = () => {}
   onError: (message: string) => void = () => {}
   /** The host left and this browser hosts the room from now on. `from` is their public key. */
   onHandover: (room: HandedRoom, from: string) => void = () => {}
@@ -29,6 +32,7 @@ export class GuestRoom implements Room {
   private acked = 0
   private lastHeard = -Infinity
   private lastPing = -Infinity
+  private lastReaction = -Infinity
   private shown: RoomStatus = 'offline'
 
   constructor(
@@ -66,6 +70,13 @@ export class GuestRoom implements Room {
 
   back(): void {
     this.send({ t: 'back' })
+  }
+
+  react(what: Reaction): boolean {
+    if (this.status !== 'joined' || this.now() - this.lastReaction < REACT_EVERY) return false
+    this.lastReaction = this.now()
+    this.send({ t: 'react', what })
+    return true
   }
 
   leave(): void {
@@ -124,6 +135,11 @@ export class GuestRoom implements Room {
         break
       case 'pong':
         break
+      case 'reaction': {
+        const what = asReaction(message.what)
+        if (what && this.view) this.onReaction(message.from, what)
+        break
+      }
       case 'offer':
         this.send({ t: 'accept' })
         break

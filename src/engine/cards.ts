@@ -7,8 +7,13 @@ export type Card = `${Suit}${number}`
 const RANK_NAMES: Record<number, string> = { 11: 'jack', 12: 'queen', 13: 'king', 14: 'ace' }
 const RANK_SHORT: Record<number, string> = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' }
 
-export const suitOf = (card: Card): Suit => card.replace(/\d+$/, '') as Suit
-export const rankOf = (card: Card): number => Number(/\d+$/.exec(card)![0])
+const readSuit = (card: Card): Suit => card.replace(/\d+$/, '') as Suit
+const readRank = (card: Card): number => Number(/\d+$/.exec(card)![0])
+/** Every real card, already read. The Expert asks millions of times. */
+const PARTS = new Map(fullDeck().map((card) => [card, { suit: readSuit(card), rank: readRank(card) }]))
+
+export const suitOf = (card: Card): Suit => PARTS.get(card)?.suit ?? readSuit(card)
+export const rankOf = (card: Card): number => PARTS.get(card)?.rank ?? readRank(card)
 
 export const rankShort = (rank: number): string => RANK_SHORT[rank] ?? String(rank)
 export const cardName = (card: Card): string =>

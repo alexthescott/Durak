@@ -1,6 +1,7 @@
 import { asLevel, asSpeed, botMove } from '../engine/bot'
 import type { Level, Speed } from '../engine/bot'
 import { cryptoRandomInt } from '../engine/cards'
+import { memoryOf } from '../engine/expert'
 import { IllegalMove, MAX_PLAYERS, MIN_PLAYERS, endTake, newGame, play } from '../engine/game'
 import type { Action } from '../engine/game'
 import { viewFor, waitingOn } from '../engine/view'
@@ -10,6 +11,8 @@ import type { Identity, RoomSecret, SavedIdentity } from './crypto'
 import { botName } from './names'
 import { Channel, cleanName, guestTopic, hostTopic } from './protocol'
 import type { GuestMessage, HandedRoom, HostMessage, Member, Received, Room, RoomSettings, RoomState, RoomStatus, RoomView } from './protocol'
+import { REACT_EVERY, asReaction } from './reactions'
+import type { Reaction } from './reactions'
 import type { Relay } from './relay'
 
 /** Enough to pick the room up again after the host reloads the page. */
@@ -38,6 +41,10 @@ export const TAKE_GRACE = 500
 const THINKING: Record<Speed, number> = { fast: 500, medium: 2_500, slow: 4_500 }
 /** While someone takes the table, everyone has to be quick, or slow computers could never add a card. */
 const THINKING_QUICKLY = 1_500
+/** How long the Experts at the table may think in one go, in milliseconds. The page stands still meanwhile, and there can be several. */
+const EXPERTS_SHARE = 120
+/** Reactions sent right on time can arrive a little closer together than that. */
+const REACT_GRACE = 300
 /** How long a guest gets to say they can take the room over. */
 const OFFER_LASTS = 8_000
 
@@ -53,11 +60,13 @@ export class HostRoom implements Room {
   /** Not saved: after a reload, or a change of host, the countdown starts again. */
   takeEnds: number | undefined
   onChange = () => {}
+  onReaction: Room['onReaction'] = () => {}
   onError: (message: string) => void = () => {}
   private channel: Channel
   private lastSeen = new Map<string, number>()
   private online = new Set<string>()
   private stalled = new Set<string>()
+  private lastReactions = new Map<string, number>()
   private lastMove: number
   /** When the computers last saw something new, or last had a think. */
   private thinkingSince: number
@@ -239,6 +248,23 @@ export class HostRoom implements Room {
 
   back(): void {}
 
+  react(what: Reaction): boolean {
+    if (this.ended || this.room.handover || this.tooSoon(this.me, REACT_EVERY)) return false
+    this.passOn(this.me, what)
+    return true
+  }
+
+  private tooSoon(id: string, gap: number): boolean {
+    if (this.now() - (this.lastReactions.get(id) ?? -Infinity) < gap) return true
+    this.lastReactions.set(id, this.now())
+    return false
+  }
+
+  /** Whoever reacted has already seen it themselves. */
+  private passOn(from: string, what: Reaction): void {
+    for (const m of this.guests()) if (m.id !== from) this.send(m, { t: 'reaction', from, what })
+  }
+
   act(action: Action): void {
     if (this.room.handover) return
     const error = this.apply(this.me, action)
@@ -284,11 +310,12 @@ export class HostRoom implements Room {
     if (this.now() - this.thinkingSince < (taking ? Math.min(pause, THINKING_QUICKLY) : pause)) return
     this.thinkingSince = this.now()
     let moved = false
+    const effort = { time: EXPERTS_SHARE / Math.max(1, this.room.members.filter((m) => !m.pub).length) }
     for (const m of this.room.members) {
       const { game } = this.room
       if (!game || game.over) break
-      // Someone who dropped out gets the best stand-in there is, whatever the level.
-      const move = m.bot && botMove(viewFor(game, m.id), m.id, m.pub ? 'hard' : this.level)
+      // Someone who dropped out gets a good stand-in, whatever the level, but not one that plays better than they could.
+      const move = m.bot && botMove(viewFor(game, m.id), m.id, m.pub ? 'hard' : this.level, cryptoRandomInt, memoryOf(game), effort)
       if (!move) continue
       this.move(m.id, move)
       moved = true
@@ -423,6 +450,15 @@ export class HostRoom implements Room {
       case 'back':
         if (this.markSeen(member, true)) this.commit()
         break
+      case 'react': {
+        // Being here to laugh is not the same as wanting to play: someone the computer covers for has to ask for their seat.
+        if (this.markSeen(member)) this.commit()
+        const what = asReaction(message.what)
+        if (!what || this.tooSoon(from, REACT_EVERY - REACT_GRACE)) break
+        this.passOn(from, what)
+        this.onReaction(from, what)
+        break
+      }
       case 'leave':
         this.drop(member)
         break

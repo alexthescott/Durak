@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import { endTake, play } from '../src/engine/game'
+import type { Action, Game } from '../src/engine/game'
+import { viewFor } from '../src/engine/view'
+import { cuesFor } from '../src/ui/sound'
+
+const start: Game = {
+  trumpCard: 'Hearts9', deck: ['Hearts9', 'Spades4', 'Spades5'], discard: [], bout: 1, attacker: 'a', defender: 'b', table: [], finished: [],
+  players: [
+    { id: 'a', hand: ['Clubs5', 'Clubs6', 'Hearts2', 'Diamonds6', 'Diamonds7', 'Diamonds8'], done: false },
+    { id: 'b', hand: ['Clubs9', 'Diamonds5', 'Spades7', 'Spades8', 'Spades9', 'Spades10'], done: false },
+    { id: 'c', hand: ['Clubs10', 'Clubs11', 'Clubs12', 'Clubs13', 'Clubs14', 'Spades11'], done: false },
+  ],
+}
+const heard = (before: Game | undefined, now: Game) => cuesFor(before && viewFor(before, 'c'), viewFor(now, 'c')).map((c) => c.sound)
+const opened = play(start, 'a', { type: 'attack', bout: 1, card: 'Clubs5', defender: 'b' })
+const after = (action: Action, id = 'b') => play(opened, id, action)
+
+describe('the sounds of the table', () => {
+  it('follow the cards', () => {
+    expect(heard(start, opened)).toEqual(['attack'])
+    expect(heard(opened, after({ type: 'defend', bout: 1, card: 'Clubs9', target: 'Clubs5' }))).toEqual(['defend'])
+    expect(heard(opened, after({ type: 'bounce', bout: 1, card: 'Diamonds5', to: 'c' }))).toEqual(['bounce'])
+    expect(heard(opened, after({ type: 'swap' }, 'a'))).toEqual(['swap'])
+    const taking = after({ type: 'take', bout: 1 })
+    expect(heard(opened, taking)).toEqual(['taking'])
+    expect(heard(taking, endTake(taking))).toEqual(['take', 'draw'])
+  })
+  it('stay away when nothing was played', () => {
+    expect(heard(opened, opened)).toEqual([])
+    expect(heard(opened, after({ type: 'done', bout: 1, ranks: 1, defender: 'b' }, 'a'))).toEqual([])
+  })
+  it('do not repeat what happened before anyone was looking', () => {
+    expect(heard(undefined, opened)).toEqual([])
+  })
+  it('begin with the deal, also after another game', () => {
+    expect(cuesFor(undefined, viewFor(start, 'c'))).toEqual([{ sound: 'deal', at: 150, cards: 18 }])
+    const over: Game = { ...start, bout: 9, over: { durak: 'a' } }
+    expect(heard(over, start)).toEqual(['deal'])
+    expect(heard({ ...over, over: undefined }, over)).toEqual(['fool'])
+    expect(heard({ ...over, over: undefined }, { ...over, over: { durak: null } })).toEqual([])
+  })
+})

@@ -7,6 +7,7 @@ import { HostRoom, STALLED_AFTER, TAKE_COUNTDOWN, TAKE_GRACE, newRoom } from '..
 import type { SavedRoom } from '../src/net/host'
 import { BOT_NAMES, botName } from '../src/net/names'
 import { cleanName } from '../src/net/protocol'
+import { REACT_EVERY } from '../src/net/reactions'
 import type { Relay } from '../src/net/relay'
 
 /** An in-memory relay that can lose, repeat and reorder messages like the real ones may. */
@@ -522,6 +523,69 @@ describe('rooms', () => {
     await settle()
     expect(host.view.members[1]!.bot).toBe(false)
   })
+
+  it('passes reactions on to everyone else, once each and not too many', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    const b = await makeGuest('Bob')
+    await settle()
+    const heard: string[] = []
+    const people = { host, ann: a.guest, bob: b.guest }
+    for (const [who, room] of Object.entries(people)) {
+      room.onReaction = (from, what) => heard.push(`${who} hears ${what} from ${from === host.me ? 'host' : from === a.guest.me ? 'ann' : 'bob'}`)
+    }
+    wire.messy = true
+    expect(a.guest.react('laugh')).toBe(true)
+    expect(a.guest.react('groan')).toBe(false)
+    await settle()
+    expect(heard.splice(0).sort()).toEqual(['bob hears laugh from ann', 'host hears laugh from ann'])
+    expect(host.react('clap')).toBe(true)
+    expect(host.react('clap')).toBe(false)
+    await settle()
+    expect(heard.splice(0).sort()).toEqual(['ann hears clap from host', 'bob hears clap from host'])
+    clock += REACT_EVERY
+    expect(a.guest.react('groan')).toBe(true)
+    await settle()
+    expect(heard.splice(0)).toHaveLength(2)
+
+    // Someone whose own page doesn't hold them back, or sends something else, gets nowhere.
+    clock += REACT_EVERY
+    const { send } = a.guest as unknown as { send: (m: unknown) => void }
+    for (const what of ['laugh', 'laugh', 'laugh']) send.call(a.guest, { t: 'react', what })
+    await settle()
+    expect(heard.splice(0)).toHaveLength(2)
+    clock += REACT_EVERY
+    send.call(a.guest, { t: 'react', what: '<b>rude</b>' })
+    await settle()
+    expect(heard).toEqual([])
+  })
+
+  it('does not take a seat back from the computer because of a reaction', async () => {
+    const { host } = await makeHost()
+    const a = await makeGuest('Ann')
+    await settle()
+    host.start()
+    await settle()
+    host.coverFor(a.guest.me)
+    await settle()
+    a.guest.react('laugh')
+    await settle()
+    expect(host.view.members[1]!.bot).toBe(true)
+  })
+
+  it('plays a whole game between Experts', async () => {
+    const { host } = await makeHost()
+    host.setLevel('expert')
+    for (let i = 0; i < 2; i++) host.addBot()
+    host.start()
+    for (let i = 0; i < 3000 && !host.view.game!.over; i++) {
+      const move = botMove(host.view.game!, host.me)
+      if (move) host.act(move)
+      clock += 3000
+      host.tick()
+    }
+    expect(host.view.game!.over).toBeDefined()
+  }, 60_000)
 
   it('lets every computer pass at once', async () => {
     const { host } = await makeHost()

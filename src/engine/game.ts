@@ -43,6 +43,15 @@ export interface BoutResult {
   skipped?: string[]
 }
 
+/** What someone got up to in a game, for telling the story of it afterwards. */
+export interface Tally {
+  /** The most cards they took in one go. */
+  most: number
+  /** How many attacks they beat. */
+  beaten: number
+  bounces: number
+}
+
 export interface Game {
   trumpCard: Card
   /** Drawn from the end; the face-up trump card is at index 0 and is drawn last. */
@@ -72,6 +81,13 @@ export interface Game {
    * Missing means none.
    */
   takes?: number
+  /**
+   * Cards everyone has seen go into someone's hand, and not come out again. Missing in games saved
+   * before this was kept. Only the Expert gets to use it: people have to remember for themselves.
+   */
+  known?: Record<string, Card[]>
+  /** By player. Someone who has done nothing worth telling is not in it. */
+  tally?: Record<string, Tally>
   /** Set when the game ends. `durak` is null when the last players went out together. */
   over?: { durak: string | null }
 }
@@ -124,6 +140,31 @@ export function bounceTargets(
   return neighbours.filter((p) => p.cards > table.length).map((p) => p.id)
 }
 
+/** A game that can be changed without changing `game`. Much quicker than `structuredClone`, because it only copies what `play` changes in place. */
+const copy = (game: Game): Game => ({
+  ...game,
+  deck: [...game.deck],
+  discard: [...game.discard],
+  players: game.players.map((p) => ({ ...p, hand: [...p.hand] })),
+  table: game.table.map((p) => ({ ...p })),
+  finished: [...game.finished],
+  known: { ...game.known },
+  tally: { ...game.tally },
+})
+
+/** Notes that everyone saw these cards go to someone. */
+const reveal = (game: Game, id: string, cards: readonly Card[]): void => {
+  game.known = { ...game.known, [id]: [...(game.known?.[id] ?? []), ...cards] }
+}
+const forget = (game: Game, id: string, card: Card): void => {
+  if (game.known?.[id]?.includes(card)) game.known[id] = game.known[id]!.filter((c) => c !== card)
+}
+
+const count = (game: Game, id: string, change: (soFar: Tally) => Partial<Tally>): void => {
+  const soFar = game.tally?.[id] ?? { most: 0, beaten: 0, bounces: 0 }
+  game.tally = { ...game.tally, [id]: { ...soFar, ...change(soFar) } }
+}
+
 export function newGame(ids: readonly string[], random: RandomInt): Game {
   if (ids.length < MIN_PLAYERS || ids.length > MAX_PLAYERS) {
     throw new Error(`Durak needs ${MIN_PLAYERS} to ${MAX_PLAYERS} players`)
@@ -173,7 +214,7 @@ function nextWithCards(game: Game, id: string): string {
 
 /** Returns the game after `action`, or throws IllegalMove. The input is never modified. */
 export function play(before: Game, id: string, action: Action): Game {
-  const game = structuredClone(before)
+  const game = copy(before)
   if (game.over) throw new IllegalMove('The game is over')
   const me = player(game, id)
   if (action.type === 'swap') {
@@ -216,6 +257,7 @@ export function play(before: Game, id: string, action: Action): Game {
       const newRank = !tableRanks(game.table).has(rankOf(action.card))
       discardFromHand(game, me, action.card)
       pair.defence = action.card
+      count(game, id, ({ beaten }) => ({ beaten: beaten + 1 }))
       if (newRank) reopen(game)
       break
     }
@@ -235,6 +277,7 @@ export function play(before: Game, id: string, action: Action): Game {
       const pair: TablePair = { attack: action.card, by: id, bouncedTo: action.to }
       if (nextWithCards(game, id) !== action.to) pair.bouncedRight = true
       game.table.push(pair)
+      count(game, id, ({ bounces }) => ({ bounces: bounces + 1 }))
       game.attacker = id
       game.defender = action.to
       // Adding cards against someone else is a new decision.
@@ -273,7 +316,7 @@ export function play(before: Game, id: string, action: Action): Game {
 
 /** Time is up for adding cards to a table that is being taken. The input is never modified. */
 export function endTake(before: Game): Game {
-  const game = structuredClone(before)
+  const game = copy(before)
   if (game.taking) endBout(game, 'taken')
   return game
 }
@@ -286,6 +329,8 @@ function swapTrump(game: Game, me: Player): void {
   me.hand = sortHand([...me.hand.filter((c) => c !== two), took], trumpOf(game))
   game.trumpCard = game.deck[0] = two
   game.swap = { by: me.id, took }
+  forget(game, me.id, two)
+  reveal(game, me.id, [took])
 }
 
 function requireCard(p: Player, card: Card): void {
@@ -294,6 +339,7 @@ function requireCard(p: Player, card: Card): void {
 
 function discardFromHand(game: Game, p: Player, card: Card): void {
   p.hand = p.hand.filter((c) => c !== card)
+  forget(game, p.id, card)
   markFinished(game, p)
 }
 
@@ -312,8 +358,11 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   const defender = player(game, game.defender)
   const sentBack = game.table.filter((p) => p.bouncedTo).at(-1)?.bouncedRight === true
   const bouncers = new Set(game.table.filter((p) => p.bouncedTo).map((p) => p.by))
-  if (kind === 'taken') defender.hand.push(...cards)
-  else game.discard.push(...cards)
+  if (kind === 'taken') {
+    defender.hand.push(...cards)
+    reveal(game, defender.id, cards)
+    count(game, defender.id, ({ most }) => ({ most: Math.max(most, cards.length) }))
+  } else game.discard.push(...cards)
   const opener = game.table[0]!.by
   game.last = { kind, defender: defender.id, opener, cards }
   game.table = []
@@ -364,6 +413,11 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
 function drawUp(game: Game, opener: string): void {
   const start = game.players.findIndex((p) => p.id === opener)
   for (const p of [...game.players.slice(start), ...game.players.slice(0, start)]) {
-    while (p.hand.length < HAND_SIZE && game.deck.length > 0) p.hand.push(game.deck.pop()!)
+    while (p.hand.length < HAND_SIZE && game.deck.length > 0) {
+      const card = game.deck.pop()!
+      p.hand.push(card)
+      // The last one has been lying face up all along.
+      if (game.deck.length === 0) reveal(game, p.id, [card])
+    }
   }
 }

@@ -1,7 +1,7 @@
 import { beats, rankOf, suitOf } from './cards'
 import type { Card, Suit } from './cards'
 import { bounceTargets, roomForAttacks, swapCard, tableRanks, unbeaten } from './game'
-import type { BoutResult, Game, TablePair } from './game'
+import type { BoutResult, Game, TablePair, Tally } from './game'
 
 export interface PlayerView {
   id: string
@@ -28,6 +28,8 @@ export interface GameView {
   /** Bouts in a row that only moved cards from hand to hand. */
   takes?: number
   over?: { durak: string | null }
+  /** Only once the game is over: what everyone got up to, and the cards the durak was left with. */
+  story?: { tally: Record<string, Tally>; left: Card[] }
   hand: Card[]
 }
 
@@ -47,7 +49,10 @@ export function viewFor(game: Game, id: string): GameView {
     ...(game.swap && { swap: game.swap }),
     ...(game.last && { last: game.last }),
     ...(game.takes && { takes: game.takes }),
-    ...(game.over && { over: game.over }),
+    ...(game.over && {
+      over: game.over,
+      story: { tally: game.tally ?? {}, left: game.players.find((p) => p.id === game.over!.durak)?.hand ?? [] },
+    }),
     hand: game.players.find((p) => p.id === id)?.hand ?? [],
   }
 }
