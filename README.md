@@ -85,6 +85,8 @@ Each player must have at least 6 cards at the end of an attack. The player who o
 ### End game
 Once all of the cards from the deck are gone, players continue battling until a single player remains. The final player remaining after the last defence is the durak, or 'fool'. This is to say that every player wins excluding one lucky loser 😁
 
+There is one way out. If everyone else is out of cards and the final player beats every card of the final attack, there is no loser, even if they still have cards left.
+
 Don't be the fool.
 
 [Durak on Wikipedia](https://en.wikipedia.org/wiki/Durak)

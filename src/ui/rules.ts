@@ -294,20 +294,20 @@ export const PAGES: Page[] = [
       'While there is still a deck, an empty hand only means you draw again after the round.',
     ],
     start: () => position('you', 'Hearts2', 0, [
-      ['Spades13', 'Diamonds13'], ['Clubs6', 'Spades14', 'Hearts4'], [], ['Diamonds7', 'Clubs9'],
+      ['Spades13', 'Diamonds13'], ['Clubs10', 'Spades14', 'Hearts4'], [], ['Diamonds7', 'Clubs9'],
     ]),
     moves: [attack('you', 'Spades13'), attack('you', 'Diamonds13')],
   },
   {
     id: 'durak', chapter: ENDING, title: 'The durak',
     text: [
-      'The others play on until only one of them has cards. Anna beats your kings, then attacks Vera with her last card. Vera beats it, but still has a card left, so she is the durak.',
-      'If the last players run out of cards in the same round, it is a draw and nobody is the fool.',
+      'The others play on until only one of them has cards. Anna beats your kings, then attacks Vera with her last card. Vera cannot beat it and has to take it, so she is the durak.',
+      'If she had beaten it, it would have been a draw and nobody would be the fool. Beating the final attack saves you, even if you still have cards left.',
       'Durak has many versions. At your own table, agree on the rules before you deal.',
     ],
     moves: [
       defend('anna', 'Spades14', 'Spades13'), defend('anna', 'Hearts4', 'Diamonds13'), done('vera'),
-      attack('anna', 'Clubs6'), defend('vera', 'Clubs9', 'Clubs6'),
+      attack('anna', 'Clubs10'), take('vera'),
     ],
   },
   {
@@ -321,7 +321,7 @@ export const PAGES: Page[] = [
       'If the defender takes, they miss a turn and the player on their left attacks.',
       'If the next to attack bounced this round, skip them, unless only two are playing.',
       'Draw up to six: whoever opened the attack first, then to the left.',
-      'Once the deck is gone, playing your last card puts you out. The last one holding cards is the durak.',
+      'Once the deck is gone, playing your last card puts you out. The last one holding cards is the durak, unless they have just beaten the final attack.',
     ],
   },
 ]

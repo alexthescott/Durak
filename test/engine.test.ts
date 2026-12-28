@@ -535,10 +535,28 @@ describe('waiting', () => {
 })
 
 describe('the end', () => {
-  it('names the last player holding cards the durak', () => {
-    const g = run(setup([['Clubs5'], ['Clubs9', 'Clubs10']]), ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')])
+  it('names whoever has to take the final attack the durak', () => {
+    const g = run(setup([['Clubs11'], ['Clubs9', 'Clubs10']]), ['a', attack('Clubs11')], ['b', take()])
     expect(g.over).toEqual({ durak: 'b' })
     expect(g.finished).toEqual(['a'])
+  })
+  it('has no loser if the final attack is beaten, even with cards left', () => {
+    const g = run(setup([['Clubs5'], ['Clubs9', 'Clubs10']]), ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')])
+    expect(g.over).toEqual({ durak: null })
+    expect(viewFor(g, 'a').story!.left).toEqual([])
+  })
+  it('needs every card of the final attack to be beaten', () => {
+    const attacked = run(setup([['Clubs5', 'Spades5'], ['Clubs9', 'Clubs10', 'Spades9']]), ['a', attack('Clubs5')], ['a', attack('Spades5')])
+    const half = play(attacked, 'b', defend('Clubs9', 'Clubs5'))
+    expect(half.over).toBeUndefined()
+    expect(play(half, 'b', take()).over).toEqual({ durak: 'b' })
+    expect(play(half, 'b', defend('Spades9', 'Spades5')).over).toEqual({ durak: null })
+  })
+  it('does not save anyone but the defender', () => {
+    const attacker = run(setup([['Clubs5', 'Clubs6'], ['Clubs9']]), ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')])
+    expect(attacker.over).toEqual({ durak: 'a' })
+    const onlooker = run(setup([['Clubs5'], ['Clubs9'], ['Spades6']]), ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')])
+    expect(onlooker.over).toEqual({ durak: 'c' })
   })
   it('is a draw if the last defence empties both hands', () => {
     const g = run(setup([['Clubs5'], ['Clubs9']]), ['a', attack('Clubs5')], ['b', defend('Clubs9', 'Clubs5')])
@@ -581,7 +599,8 @@ describe('levels', () => {
   })
 
   it('lose more often the lower they are', () => {
-    const lost = LEVEL_IDS.map((level, i) => {
+    // Without its memory the Expert plays just like Hard. It has a test of its own below.
+    const lost = LEVEL_IDS.filter((level) => level !== 'expert').map((level, i) => {
       const random = seeded(i + 1)
       return Array.from({ length: 300 }, () => botGame(2, level, random)).filter((g) => g.over!.durak === 'a').length
     })
@@ -709,7 +728,8 @@ describe('whole games', () => {
       }
       expect(g.over, `unfinished at seed ${seed}`).toBeDefined()
       const holding = g.players.filter((p) => p.hand.length > 0).map((p) => p.id)
-      expect(holding).toEqual(g.over!.durak ? [g.over!.durak] : [])
+      const saved = g.last!.kind === 'beaten' && holding[0] === g.last!.defender
+      expect(g.over!.durak).toBe(saved ? null : holding[0] ?? null)
       expect(new Set([...g.finished, ...holding]).size).toBe(n)
     }
   })

@@ -93,7 +93,7 @@ export interface Game {
   known?: Record<string, Card[]>
   /** By player, from the first card on. Missing in games saved before this was kept. */
   tally?: Record<string, Tally>
-  /** Set when the game ends. `durak` is null when the last players went out together. */
+  /** Set when the game ends. `durak` is null if nobody has cards left, or only someone who has just beaten the final attack. */
   over?: { durak: string | null }
 }
 
@@ -396,7 +396,9 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
 
   const holding = game.players.filter((p) => p.hand.length > 0)
   if (holding.length <= 1) {
-    game.over = { durak: holding[0]?.id ?? null }
+    // Beating the final attack saves the defender, however many cards they have left.
+    const saved = kind === 'beaten' && holding[0] === defender
+    game.over = { durak: saved ? null : holding[0]?.id ?? null }
     return
   }
   // A defender who held attacks next, unless the attack was bounced to them from their left: the
