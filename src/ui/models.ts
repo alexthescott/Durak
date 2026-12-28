@@ -5,6 +5,7 @@ import {
   CylinderGeometry,
   ExtrudeGeometry,
   Group,
+  Matrix3,
   Mesh,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
@@ -67,32 +68,60 @@ export function cardBodyGeometry(): BufferGeometry {
   return mergeGeometries([back, edge])
 }
 
+const normalMatrix = new Matrix3()
+/** Writes a list of `mesh`, where it is in the world, into `out`, with a place of its own for each corner of each triangle. */
+function spread(mesh: Mesh, name: string, out: Float32Array, start: number): void {
+  const { index } = mesh.geometry as BufferGeometry
+  const from = mesh.geometry.getAttribute(name) as BufferAttribute | undefined
+  // Whatever has no texture coordinates doesn't need them either.
+  if (!from) return
+  // Moved first, because most points are in several triangles.
+  const moved = from.clone()
+  if (name === 'position') moved.applyMatrix4(mesh.matrixWorld)
+  else if (name === 'normal') moved.applyNormalMatrix(normalMatrix.getNormalMatrix(mesh.matrixWorld))
+  const { array, itemSize } = moved
+  if (!index) return out.set(array, start * itemSize)
+  const { array: order } = index
+  for (let i = 0, o = start * itemSize; i < order.length; i++) {
+    for (let c = 0, at = order[i]! * itemSize; c < itemSize; c++) out[o++] = array[at + c]!
+  }
+}
+
 /**
  * Joins still objects that share a material into single meshes. Looks identical, and takes one
  * draw call per material instead of one per peanut.
  */
 export function mergeStill(objects: Object3D[]): Mesh[] {
-  const batches = new Map<string, { parts: BufferGeometry[]; like: Mesh }>()
+  const batches = new Map<string, Mesh[]>()
   for (const object of objects) {
     object.updateMatrixWorld(true)
     object.traverse((o) => {
       if (!(o instanceof Mesh)) return
       const material = o.material as Material
-      const part = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()) as BufferGeometry
-      if (!part.getAttribute('uv')) {
-        part.setAttribute('uv', new BufferAttribute(new Float32Array(part.getAttribute('position').count * 2), 2))
-      }
-      part.applyMatrix4(o.matrixWorld)
       // See-through parts are blended in order of distance, so each must stay its own object.
       const key = material.transparent ? o.uuid : material.uuid
-      const batch = batches.get(key) ?? { parts: [] as BufferGeometry[], like: o }
-      batch.parts.push(part)
-      batches.set(key, batch)
-      o.geometry.dispose()
+      const batch = batches.get(key)
+      if (batch) batch.push(o)
+      else batches.set(key, [o])
     })
   }
-  return [...batches.values()].map(({ parts, like }) => {
-    const mesh = new Mesh(mergeGeometries(parts), like.material)
+  return [...batches.values()].map((parts) => {
+    const like = parts[0]!
+    const corners = ({ geometry }: Mesh) => (geometry.index ?? geometry.getAttribute('position')).count as number
+    const total = parts.reduce((n, part) => n + corners(part), 0)
+    const geometry = new BufferGeometry()
+    for (const name of new Set([...Object.keys(like.geometry.attributes), 'uv'])) {
+      const { itemSize } = (like.geometry.getAttribute(name) as BufferAttribute | undefined) ?? { itemSize: 2 }
+      const all = new Float32Array(total * itemSize)
+      let start = 0
+      for (const part of parts) {
+        spread(part, name, all, start)
+        start += corners(part)
+      }
+      geometry.setAttribute(name, new BufferAttribute(all, itemSize))
+    }
+    for (const part of parts) part.geometry.dispose()
+    const mesh = new Mesh(geometry, like.material)
     mesh.castShadow = like.castShadow
     mesh.receiveShadow = like.receiveShadow
     mesh.renderOrder = like.renderOrder

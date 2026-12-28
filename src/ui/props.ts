@@ -26,8 +26,7 @@ import type { Suit } from '../engine/cards'
 import * as finish from './finishes'
 import { glass, glazed, lightSpot, liquid, matte, metal, shadowSpot } from './finishes'
 import { noise3, scatter, smooth } from './noise'
-import { planks } from './surfaces'
-import { complete } from './work'
+import { smallSurface } from './surfaces'
 
 type Point = [number, number]
 type Place = [number, number, number]
@@ -208,7 +207,7 @@ function peanut(seed: number): BufferGeometry {
 
 /** Something turned on a lathe from one piece of wood, so the grain runs straight through it. */
 function turnedWood(points: Point[], color: [number, number, number]): [BufferGeometry, Material] {
-  const map = complete(planks(color, 1, 1, 0.8, 256))
+  const map = smallSurface(1, ['planks', color, 1, 0.8, 256])
   const g = turned(points, 64)
   const [position, uv] = [g.getAttribute('position'), g.getAttribute('uv')]
   for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i) * 0.5, position.getZ(i) * 0.6 + position.getY(i) * 0.5 + 0.5)

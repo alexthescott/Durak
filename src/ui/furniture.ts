@@ -22,6 +22,9 @@ export function* buildFurniture(setting: Setting, portrait: boolean, closeUp: bo
   /** How far it reaches from its middle. */
   const [rx, rz] = portrait ? [3.7, 5.3] : setting.size
   const finishes = closeUp ? [top] : [top, rim?.material, ...trim.map((t) => t.material), legs?.material, floor]
+  // The painter does one thing after another, so it is told about all of them at once.
+  for (const finish of finishes) finish?.begin?.()
+  yield
   for (const finish of finishes) if (finish?.ahead) yield* finish.ahead()
 
   /** The outline of the top, or of something laid `inset` from its edge. */

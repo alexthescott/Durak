@@ -1,12 +1,12 @@
 /** What things on the table are made of: glass, liquids, glazes, and anything printed on them. */
 import {
   AdditiveBlending, CanvasTexture, Color, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, NoColorSpace, RepeatWrapping,
-  SRGBColorSpace,
+  SRGBColorSpace, Vector3, Vector4,
 } from 'three'
 import type { MeshPhysicalMaterialParameters, MeshStandardMaterialParameters, Texture } from 'three'
 import { CARD_FONT, SUIT_PATHS, foolsCap } from './art'
 import type { Suit } from '../engine/cards'
-import { clouds, noise2, scatter, smooth } from './noise'
+import { NoiseRows, clouds, scatter, smooth } from './noise'
 
 type Ctx = CanvasRenderingContext2D
 
@@ -62,11 +62,12 @@ const EDGE = 'float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));\n'
 export function glass({ clear = 0.04, edge = 0.5, shine = 2.6, color = '#8d9c9e', roughness = 0.06 } = {}): MeshPhysicalMaterial {
   const m = new MeshPhysicalMaterial({ color, transparent: true, roughness, side: 2, depthWrite: false })
   m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
+    shader.uniforms.glass = { value: new Vector3(clear, edge, shine) }
+    shader.fragmentShader = `uniform vec3 glass;\n${shader.fragmentShader}`.replace(
       '#include <opaque_fragment>',
       `${EDGE}
-      float cover = mix(${clear.toFixed(3)}, ${edge.toFixed(3)}, pow(edge, 2.4));
-      vec3 glint = totalSpecular * ${shine.toFixed(3)};
+      float cover = mix(glass.x, glass.y, pow(edge, 2.4));
+      vec3 glint = totalSpecular * glass.z;
       // Blending multiplies by the cover, so what glints has to cover more to stay as bright.
       float lit = clamp(max(glint.r, max(glint.g, glint.b)), 0.0, 1.0);
       diffuseColor.a = cover + (1.0 - cover) * lit;
@@ -74,7 +75,8 @@ export function glass({ clear = 0.04, edge = 0.5, shine = 2.6, color = '#8d9c9e'
       #include <opaque_fragment>`,
     )
   }
-  m.customProgramCacheKey = () => `glass ${clear} ${edge} ${shine}`
+  // What differs is passed in, so that all glass shares what takes long: compiling it.
+  m.customProgramCacheKey = () => 'glass'
   return m
 }
 
@@ -82,17 +84,17 @@ export function glass({ clear = 0.04, edge = 0.5, shine = 2.6, color = '#8d9c9e'
 export function liquid(deep: string, glow: number, options: MeshPhysicalMaterialParameters): MeshPhysicalMaterial {
   const m = new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05, ...options })
   const { r, g, b } = new Color(deep)
-  const tint = [r, g, b].map((v) => v.toFixed(4)).join()
   m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
+    shader.uniforms.deep = { value: new Vector4(r, g, b, glow) }
+    shader.fragmentShader = `uniform vec4 deep;\n${shader.fragmentShader}`.replace(
       '#include <lights_physical_fragment>',
       `${EDGE}
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${tint}), smoothstep(0.15, 0.95, edge));
-      totalEmissiveRadiance += diffuseColor.rgb * ${glow.toFixed(3)};
+      diffuseColor.rgb = mix(diffuseColor.rgb, deep.rgb, smoothstep(0.15, 0.95, edge));
+      totalEmissiveRadiance += diffuseColor.rgb * deep.a;
       #include <lights_physical_fragment>`,
     )
   }
-  m.customProgramCacheKey = () => `liquid ${tint} ${glow}`
+  m.customProgramCacheKey = () => 'liquid'
   return m
 }
 
@@ -222,16 +224,20 @@ export const melonFlesh = painting(512, 512, (ctx, w, h) => {
   const stops: [number, number[]][] = [
     [0, [214, 32, 44]], [0.72, [205, 24, 38]], [0.83, [228, 84, 78]], [0.875, [240, 206, 170]], [0.93, [222, 232, 178]], [0.965, [120, 164, 74]], [1, [30, 74, 28]],
   ]
+  const [bent, fibres, flesh] = [new NoiseRows(w, w / 40, 0, 256, 24), new NoiseRows(w, w / 5, 0, 256, 90), new NoiseRows(w, w / 34, 0, 256, 30)]
   for (let y = 0; y < h; y++) {
+    const bend = bent.at((y / h) * 24)
+    const fibre = fibres.at((y / h) * 90)
+    const wet = flesh.at((y / h) * 30)
     for (let x = 0; x < w; x++) {
-      const u = x / w + (noise2(x / 40, (y / h) * 24, 256, 24) - 0.5) * 0.02
+      const u = x / w + (bend[x]! - 0.5) * 0.02
       let i = 0
       while (i < stops.length - 2 && u > stops[i + 1]![0]) i++
       const [from, a] = stops[i]!
       const [to, b] = stops[i + 1]!
       const t = Math.min(1, Math.max(0, (u - from) / (to - from)))
       // Fibres run outwards; the flesh between them is wet and grainy.
-      const grain = u < 0.85 ? 0.82 + noise2(x / 5, (y / h) * 90, 256, 90) * 0.2 + noise2(x / 34, (y / h) * 30, 256, 30) * 0.18 : 1
+      const grain = u < 0.85 ? 0.82 + fibre[x]! * 0.2 + wet[x]! * 0.18 : 1
       for (let c = 0; c < 3; c++) image.data[(y * w + x) * 4 + c] = (a[c]! + (b[c]! - a[c]!) * t) * grain
       image.data[(y * w + x) * 4 + 3] = 255
     }

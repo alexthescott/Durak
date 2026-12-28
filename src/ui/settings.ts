@@ -7,13 +7,14 @@ import { BULBOUS, COLUMN, PALACE } from './legs'
 import type { Legs } from './legs'
 import * as props from './props'
 import { blanketEdge } from './meadow'
-import { carpet, felt, gingham, grass, marble, normalMap, planks, smudges, weave } from './surfaces'
-import { once } from './work'
+import { FRONT_CLOTH } from './easel'
+import { normalMap, smudges, surface, weave } from './surfaces'
 import type { Lazy, Work } from './work'
 
 /** Makes a new material each time. What takes long about it can be done ahead. */
 export interface Finish<M extends Material> {
   (): M
+  begin?: () => void
   ahead?: () => Work<void>
 }
 
@@ -67,27 +68,33 @@ function placed(object: Object3D, x: number, z: number, scale = 1, turn = 0): Ob
   return object
 }
 
-/** Gold leaf or thread, laid flat. */
-const inlay = (color: string) => new MeshStandardMaterial({ color, metalness: 1, roughness: 0.34, roughnessMap: smudges(1) })
 const print = (color: string) => new MeshStandardMaterial({ color, roughness: 0.95 })
 
-/**
- * A material with a painted texture on it. The texture is painted once, so turning a phone doesn't
- * paint it again.
- */
-const coated = <T extends Texture, M extends Material>(texture: Lazy<T>, material: (map: T) => M): Finish<M> =>
-  Object.assign(() => material(texture()), { ahead: texture.ahead })
+/** A material with something painted on it. */
+const coated = <M extends Material>(surfaces: Lazy<Texture>[], material: (...maps: Texture[]) => M): Finish<M> =>
+  Object.assign(() => material(...surfaces.map((s) => s())), {
+    begin: () => surfaces.forEach((s) => s.begin()),
+    *ahead() {
+      for (const s of surfaces) yield* s.ahead()
+    },
+  })
+
+/** Metal that has been handled. */
+const worn = (color: string, roughness: number): Finish<MeshStandardMaterial> =>
+  coated([smudges(1)], (roughnessMap) => new MeshStandardMaterial({ color, metalness: 1, roughness, roughnessMap }))
+/** Gold leaf or thread, laid flat. */
+const inlay = (color: string) => worn(color, 0.34)
 
 const wood = (
   base: [number, number, number], count: number, span: number, gloss: number, contrast = 1, { size = 1024, floor = false } = {},
 ) =>
-  coated(once(() => planks(base, count, span, contrast, size, floor)), (map) => new MeshPhysicalMaterial({
+  coated([surface(span, ['planks', base, count, contrast, size, floor]), smudges(5, floor ? 0.12 : 0.4)], (map, roughnessMap) => new MeshPhysicalMaterial({
     map,
     // The grain is also felt: dark lines sit a little lower and the polish is worn in patches.
     bumpMap: map,
     bumpScale: 1.2,
     roughness: 0.85 - gloss * 0.3,
-    roughnessMap: smudges(5, floor ? 0.12 : 0.4),
+    roughnessMap,
     clearcoat: gloss,
     clearcoatRoughness: 0.24,
   }))
@@ -98,7 +105,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     size: [7.2, 4.9],
     height: 7,
     thickness: 0.3,
-    top: coated(once(() => felt([143, 84, 17])), (map) => {
+    top: coated([surface(5, FRONT_CLOTH)], (map) => {
       const nap = normalMap(256, () => Math.random() * 0.9)
       nap.repeat.set(1, 1)
       return new MeshPhysicalMaterial({
@@ -118,7 +125,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
       { material: () => print('#b9a566'), inset: 0.72, width: 0.015 },
     ],
     legs: { shape: BULBOUS, material: wood([18, 58, 22], 3, 2, 0.7, 0.8, { size: 256 }), at: [0.8, 0.5] },
-    floor: () => new MeshStandardMaterial({ color: '#0a1c11', roughness: 0.95, roughnessMap: smudges(9) }),
+    floor: coated([smudges(9)], (roughnessMap) => new MeshStandardMaterial({ color: '#0a1c11', roughness: 0.95, roughnessMap })),
     background: '#06130b',
     lamp: { color: '#fff0d8', intensity: 171.6, angle: 0.52, softness: 1, at: LAMP_AT },
     fill: ['#f4f4ff', 0.57],
@@ -143,9 +150,9 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     height: 6,
     thickness: 0.35,
     top: wood([20, 48, 15], 7, 7, 0.85, 0.7),
-    trim: [{ material: () => inlay('#b9823a'), inset: 0.62, width: 0.03 }],
-    rim: { material: () => new MeshStandardMaterial({ color: '#c08a3a', metalness: 1, roughness: 0.42, roughnessMap: smudges(1) }), radius: 0.16, lift: -0.08 },
-    legs: { shape: COLUMN, material: () => new MeshStandardMaterial({ color: '#c08a3a', metalness: 1, roughness: 0.42, roughnessMap: smudges(1) }), at: [0.8, 0.5] },
+    trim: [{ material: inlay('#b9823a'), inset: 0.62, width: 0.03 }],
+    rim: { material: worn('#c08a3a', 0.42), radius: 0.16, lift: -0.08 },
+    legs: { shape: COLUMN, material: worn('#c08a3a', 0.42), at: [0.8, 0.5] },
     floor: wood([22, 30, 6], 7, 8, 0.2, 0.4, { size: 512, floor: true }),
     background: '#0c0607',
     lamp: { color: '#ffc27a', intensity: 197.6, angle: 0.5, softness: 1, at: LOW_GLARE },
@@ -167,8 +174,8 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     size: [7.3, 4.8],
     height: 0.05,
     thickness: 0.05,
-    top: coated(once(gingham), (map) => new MeshStandardMaterial({ map, roughness: 1, normalMap: weave(), normalScale: new Vector2(0.5, 0.5) })),
-    floor: coated(once(grass), (map) => new MeshStandardMaterial({ map, bumpMap: map, bumpScale: 4, roughness: 0.95 })),
+    top: coated([surface(12, ['gingham'])], (map) => new MeshStandardMaterial({ map, roughness: 1, normalMap: weave(), normalScale: new Vector2(0.5, 0.5) })),
+    floor: coated([surface(6, ['grass'])], (map) => new MeshStandardMaterial({ map, bumpMap: map, bumpScale: 4, roughness: 0.95 })),
     border: blanketEdge,
     background: '#4d7d2c',
     // The sun: far enough to light everything evenly, with crisp shadows.
@@ -220,14 +227,14 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     size: [7.2, 4.9],
     height: 6,
     thickness: 0.4,
-    top: coated(once(marble), (map) => new MeshPhysicalMaterial({ map, roughness: 0.34, roughnessMap: smudges(6), clearcoat: 1, clearcoatRoughness: 0.08 })),
+    top: coated([surface(9, ['marble']), smudges(6)], (map, roughnessMap) => new MeshPhysicalMaterial({ map, roughness: 0.34, roughnessMap, clearcoat: 1, clearcoatRoughness: 0.08 })),
     trim: [
-      { material: () => inlay('#c8933c'), inset: 0.55, width: 0.05 },
-      { material: () => inlay('#c8933c'), inset: 0.67, width: 0.015 },
+      { material: inlay('#c8933c'), inset: 0.55, width: 0.05 },
+      { material: inlay('#c8933c'), inset: 0.67, width: 0.015 },
     ],
-    rim: { material: () => new MeshStandardMaterial({ color: '#dba545', metalness: 1, roughness: 0.36, roughnessMap: smudges(1) }), radius: 0.3, lift: 0 },
-    legs: { shape: PALACE, material: () => new MeshStandardMaterial({ color: '#dba545', metalness: 1, roughness: 0.36, roughnessMap: smudges(1) }), at: [0.8, 0.5] },
-    floor: coated(once(carpet), (map) => new MeshStandardMaterial({ map, roughness: 1 })),
+    rim: { material: worn('#dba545', 0.36), radius: 0.3, lift: 0 },
+    legs: { shape: PALACE, material: worn('#dba545', 0.36), at: [0.8, 0.5] },
+    floor: coated([surface(9, ['carpet'])], (map) => new MeshStandardMaterial({ map, roughness: 1 })),
     background: '#1a0509',
     lamp: { color: '#ffe0ae', intensity: 176.8, angle: 0.66, softness: 1, at: LOW_GLARE },
     fill: ['#fff0dc', 0.6],

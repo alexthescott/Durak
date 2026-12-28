@@ -26,8 +26,9 @@ export function noise2(x: number, y: number, wrap = SIZE, wrapY = SIZE): number 
   const fy = Math.floor(y)
   const u = ease(x - fx)
   const v = ease(y - fy)
-  let x0 = fx % wrap
-  let y0 = fy % wrapY
+  // As whole numbers, because the remainder of a fraction takes several times as long.
+  let x0 = (fx | 0) % wrap
+  let y0 = (fy | 0) % wrapY
   if (x0 < 0) x0 += wrap
   if (y0 < 0) y0 += wrapY
   const x1 = x0 + 1 === wrap ? 0 : x0 + 1
@@ -44,12 +45,18 @@ export function noise2(x: number, y: number, wrap = SIZE, wrapY = SIZE): number 
  * Works out something slow and smooth on a coarse grid once, then blends between its points. It
  * must repeat over 0 to 1, and so does the result.
  */
-export function coarsely(size: number, valueAt: (x: number, y: number) => number): (x: number, y: number) => number {
-  const grid = new Float32Array(size * size)
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) grid[y * size + x] = valueAt(x / size, y / size)
-  const last = size - 1
-  if (size & last) throw new Error('The grid must be a power of two wide')
-  return (x, y) => {
+export class Coarse {
+  private grid: Float32Array
+
+  constructor(private size: number, valueAt: (x: number, y: number) => number) {
+    if (size & (size - 1)) throw new Error('The grid must be a power of two wide')
+    this.grid = new Float32Array(size * size)
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) this.grid[y * size + x] = valueAt(x / size, y / size)
+  }
+
+  at(x: number, y: number): number {
+    const { size, grid } = this
+    const last = size - 1
     const gx = x * size
     const gy = y * size
     const fx = Math.floor(gx)
@@ -61,6 +68,31 @@ export function coarsely(size: number, valueAt: (x: number, y: number) => number
     const near = grid[row0 + x0]! + (grid[row0 + x1]! - grid[row0 + x0]!) * (gx - fx)
     const far = grid[row1 + x0]! + (grid[row1 + x1]! - grid[row1 + x0]!) * (gx - fx)
     return near + (far - near) * (gy - fy)
+  }
+
+  /** Fills `out` with the points at `y`, evenly spaced from 0 to 1 and moved by `shift`. */
+  row(y: number, out: Float64Array, shift = 0): Float64Array {
+    const { size, grid } = this
+    const last = size - 1
+    const gy = y * size
+    const fy = Math.floor(gy)
+    const down = gy - fy
+    const row0 = (fy & last) * size
+    const row1 = ((fy + 1) & last) * size
+    const count = out.length
+    let [cell, from, to] = [-1, 0, 0]
+    for (let i = 0; i < count; i++) {
+      const gx = (i / count + shift) * size
+      const fx = Math.floor(gx)
+      if (fx !== cell) {
+        cell = fx
+        const [x0, x1] = [fx & last, (fx + 1) & last]
+        from = grid[row0 + x0]! + (grid[row1 + x0]! - grid[row0 + x0]!) * down
+        to = grid[row0 + x1]! + (grid[row1 + x1]! - grid[row0 + x1]!) * down
+      }
+      out[i] = from + (to - from) * (gx - fx)
+    }
+    return out
   }
 }
 
@@ -90,3 +122,66 @@ export const scatter = (i: number, seed: number): number => {
 
 export const smooth = (from: number, to: number, v: number): number =>
   ease(Math.min(1, Math.max(0, (v - from) / (to - from))))
+
+/**
+ * `noise2` for a whole row of points at a time, which takes a fraction of the time: what depends only on how far
+ * along the row a point is, is worked out once, and between two rows only the lattice has to be blended again.
+ */
+export class NoiseRows {
+  private cell: Uint16Array
+  private along: Float64Array
+  private lattice: Float64Array
+  readonly row: Float64Array
+
+  /** Points at `scale` times 0 to 1 along x, moved by `shift`. */
+  constructor(private size: number, scale: number, shift: number, private wrap = SIZE, private wrapY = SIZE) {
+    this.cell = new Uint16Array(size)
+    this.along = new Float64Array(size)
+    this.row = new Float64Array(size)
+    // One more, where the first comes round again.
+    this.lattice = new Float64Array(wrap + 1)
+    for (let i = 0; i < size; i++) {
+      const x = (i / size) * scale + shift
+      const fx = Math.floor(x)
+      this.cell[i] = ((fx % wrap) + wrap) % wrap
+      this.along[i] = ease(x - fx)
+    }
+  }
+
+  /** Works out the row at `y`. The next one goes into the same list. */
+  at(y: number): Float64Array {
+    const { size, wrap, wrapY, cell, along, lattice, row } = this
+    const fy = Math.floor(y)
+    const v = ease(y - fy)
+    const y0 = ((fy % wrapY) + wrapY) % wrapY
+    const row0 = ORDER[y0 & 255]!
+    const row1 = ORDER[(y0 + 1 === wrapY ? 0 : y0 + 1) & 255]!
+    for (let c = 0; c < wrap; c++) {
+      const near = VALUE[ORDER[(c + row0) & 255]!]!
+      lattice[c] = near + (VALUE[ORDER[(c + row1) & 255]!]! - near) * v
+    }
+    lattice[wrap] = lattice[0]!
+    for (let i = 0; i < size; i++) {
+      const c = cell[i]!
+      const near = lattice[c]!
+      row[i] = near + (lattice[c + 1]! - near) * along[i]!
+    }
+    return row
+  }
+}
+
+/** `noise2` straight down through one column of the lattice, at `scale` times 0 to 1. */
+export function noiseDown(column: number, scale: number, out: Float64Array): void {
+  const { length } = out
+  let [cell, from, to] = [-1, 0, 0]
+  for (let i = 0; i < length; i++) {
+    const y = (i / length) * scale
+    const fy = Math.floor(y)
+    if (fy !== cell) {
+      cell = fy
+      from = VALUE[ORDER[(column + ORDER[fy & 255]!) & 255]!]!
+      to = VALUE[ORDER[(column + ORDER[(fy + 1) & 255]!) & 255]!]!
+    }
+    out[i] = from + (to - from) * ease(y - fy)
+  }
+}

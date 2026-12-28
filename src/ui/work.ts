@@ -1,7 +1,7 @@
 /** Long jobs in small steps, so that they can be done ahead of time without holding anything up. */
 
-/** Pauses at every `yield`. */
-export type Work<T> = Generator<void, T, void>
+/** Pauses at every `yield`. If it yields a promise, there is no point in going on before that, unless it can't wait. */
+export type Work<T> = Generator<Promise<void> | void, T, void>
 
 /** Does all that is left, right now. */
 export function complete<T>(work: Work<T>): T {
@@ -15,6 +15,8 @@ export function complete<T>(work: Work<T>): T {
 export interface Lazy<T> {
   /** Makes whatever part of it isn't there yet. */
   (): T
+  /** Takes only the first step, such as asking a worker for something. */
+  begin(): void
   /** Makes it step by step, from wherever it got to. */
   ahead(): Work<void>
 }
@@ -22,10 +24,15 @@ export interface Lazy<T> {
 export function once<T>(make: () => Work<T>): Lazy<T> {
   let work: Work<T> | undefined
   let made: { value: T } | undefined
+  /** What the last step is waiting for. */
+  let awaited: Promise<void> | void
   const step = () => {
     try {
       const { done, value } = (work ??= make()).next()
-      if (done) made = { value }
+      awaited = undefined
+      if (done) return void (made = { value })
+      const promise = (awaited = value)
+      void promise?.then(() => void (awaited === promise && (awaited = undefined)))
     } catch (e) {
       // What failed can't be carried on with, so the next attempt starts over.
       work = undefined
@@ -37,10 +44,13 @@ export function once<T>(make: () => Work<T>): Lazy<T> {
     return made.value
   }
   return Object.assign(get, {
+    begin: () => void (work || step()),
     *ahead() {
       while (!made) {
+        // Whoever goes on although this isn't there yet can't wait for it.
+        if (awaited) yield awaited
         step()
-        yield
+        if (!made && !awaited) yield
       }
     },
   })
@@ -65,7 +75,12 @@ export async function inSpareTime(work: Work<void>, wanted: () => boolean): Prom
   for (;;) {
     const more = await spare()
     if (!wanted()) return false
-    do if (work.next().done) return true
-    while (more())
+    do {
+      const { done, value } = work.next()
+      if (done) return true
+      if (!value) continue
+      await value
+      break
+    } while (more())
   }
 }
