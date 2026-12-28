@@ -17,13 +17,21 @@ In the public domain, CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0
   place, slide, shove, fan
               Casino Audio by Kenney, https://www.kenney.nl
   thud, knock Impact Sounds by Kenney, https://www.kenney.nl
-  laugh       sound-cc0 by code4fukui, https://github.com/code4fukui/sound-cc0
-  clink-1     BB_Retail Therapy Sample Pack by Ben Burnes
-  groan, clap, tick, clink-2
-              Authors on OpenGameArt, https://opengameart.org
-  gasp, jingle, clink-3
-              Authors on Freesound, https://freesound.org, through the FSD50K dataset
 
-  All but the cards were taken from these collections:
-              https://www.npmjs.com/package/game-sound-effects
-              https://www.npmjs.com/package/media-cut-workbench-sounds-sfx
+  By people on Freesound, https://freesound.org
+
+  laugh-1, 2  "Cackling Laugh.mp3" by fattirewhitey, sound 259514
+  laugh-3     "18-Risa2.wav" by efsdcnveoi, sound 427700
+  laugh-4, 5  "Laugh1" by leszekstan, sound 345023
+  laugh-6     "gigglesouttake.wav" by hatchetgirl, sound 434034
+  groan       Sound 173944 by JohnsonBrandEditing
+  gasp-1      "Man gasp of breath" by ckvoiceover, sound 401333
+  gasp-2 to 4 "Women gasping.wav" by FloydP, sound 346213
+  clap        "hand clap.wav" by semccab, sound 154399
+  clink       "clink glasses.wav" by DrMaysta, sound 349691
+  tick        "ticking of the clock 02.wav" by blukotek, sound 412750
+  jingle      "Tambourine_Single_Hit" 3, 1 and 4 by radiopassiveboy,
+              sounds 219259, 219266 and 219267
+
+  The groans were taken from the game C-Dogs SDL, and the others from the
+  FSD50K dataset, https://zenodo.org/records/4060432
