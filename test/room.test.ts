@@ -118,7 +118,7 @@ describe('codes', () => {
   it('can be typed, or pasted as an invite link', () => {
     expect(typedCode(' k7q-x2m ')).toBe(code)
     expect(typedCode(`https://example.com/Durak/#${code}`)).toBe(code)
-    expect(typedCode(`Join Ann's game of Durak in room ${code} https://example.com/Durak/invite/mansion/#${code}`)).toBe(code)
+    expect(typedCode(`Join Ann's game of Durak in room ${code}\nhttps://example.com/Durak/invite/mansion/#${code}`)).toBe(code)
     expect(typedCode(`Come and play Durak https://example.com/Durak/#${code} `)).toBe(code)
     // "https" and an "a" would do for a code.
     expect(typedCode('https://alexthescott.github.io/Durak/')).toBe('')

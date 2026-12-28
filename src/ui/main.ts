@@ -97,11 +97,14 @@ function showAddress(code: string): void {
   if (location.pathname + location.hash !== invitePath(code)) history.replaceState(null, '', invitePath(code))
 }
 
+const inviteText = (code: string): string => inviteLine(room!.view!.members.find((m) => m.host)!.name, code)
+
 async function copyInvite(code: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(inviteLink(code))
-    toast('Link copied')
+    await navigator.clipboard.writeText(`${inviteText(code)}\n${inviteLink(code)}`)
+    toast('Invite copied')
   } catch {
+    // This has room for one line only.
     window.prompt('Copy this link', inviteLink(code))
   }
 }
@@ -110,7 +113,7 @@ async function copyInvite(code: string): Promise<void> {
 async function invite(code: string): Promise<void> {
   if (!canShare()) return copyInvite(code)
   try {
-    await share(inviteLine(room!.view!.members.find((m) => m.host)!.name, code), inviteLink(code))
+    await share(inviteText(code), inviteLink(code))
   } catch {
     await copyInvite(code)
   }

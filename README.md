@@ -18,7 +18,7 @@ There are five decks: Jester, Sunburst, Daisies, Porcelain, and Black and gold. 
 
 1. Enter your name and choose **Host a game**.
 2. Pick a table and cards.
-3. Choose **Copy invite link** and send it, or read out the six-character room code. Chat apps show the link as an invite, with a picture of the table you picked.
+3. Choose **Copy invite link** and send it, or read out the six-character room code. Your name and the room code go with the link, and chat apps show it as an invite with a picture of the table you picked.
 4. Fill empty seats with computer players if you like, and choose **Deal**.
 
 Computer players get a name at random from a list of a thousand, and come in five levels: Beginner, Easy, Medium, Hard and Expert. Up to Hard, the lower the level, the more often they waste a trump, miss a chance to add a card, or take cards they could have beaten. They play at one of three speeds: Fast, Medium (the default) or Slow, which means thinking for about 1, 3 or 5 seconds before each move. The host picks one level and one speed for all of them.
