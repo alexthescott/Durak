@@ -33,7 +33,7 @@ const errors = []
 const pages = {}
 
 async function person(name) {
-  const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce', deviceScaleFactor: 0.5 })
   const page = await context.newPage()
   page.setDefaultTimeout(15_000)
   pages[name] = page

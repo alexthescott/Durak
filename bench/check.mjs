@@ -1,13 +1,18 @@
 /**
  * Checks that redrawing only the changed part of the picture gives the same picture as redrawing
  * all of it, and that the picture survives losing the graphics card and switching between tables:
- * node bench/check.mjs [theme,theme...]
+ * node bench/check.mjs [part...], where a part is a theme, `phone`, `switching` or `switching-phone`. All of
+ * them if none is named.
  */
 import { existsSync } from 'node:fs'
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
 
-const themes = (process.argv[2] ?? 'classic,bar,picnic,dining,mansion').split(',')
+const themes = ['classic', 'bar', 'picnic', 'dining', 'mansion']
+const parts = [...themes, 'phone', 'switching', 'switching-phone']
+const chosen = process.argv.length > 2 ? process.argv.slice(2) : parts
+const unknown = chosen.filter((part) => !parts.includes(part))
+if (unknown.length > 0) throw new Error(`There is no ${unknown.join(' or ')}, only ${parts.join(', ')}`)
 const server = await createServer({ logLevel: 'error', server: { port: 0, hmr: false } })
 await server.listen()
 const system = '/opt/pw-browsers/chromium'
@@ -17,8 +22,8 @@ const browser = await chromium.launch({
 })
 let failed = false
 // Phones take a different path: no bloom, drawn straight to the canvas.
-const runs = [...themes.map((theme) => [theme, false]), [themes[0], true]]
-await Promise.all(runs.map(async ([theme, phone]) => {
+const runs = [...themes.map((theme) => [theme, theme, false]), ['phone', themes[0], true]].filter(([part]) => chosen.includes(part))
+await Promise.all(runs.map(async ([, theme, phone]) => {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 }, isMobile: phone, hasTouch: phone })
   page.on('pageerror', (e) => console.error(theme, e.message))
   await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)
@@ -36,7 +41,7 @@ await Promise.all(runs.map(async ([theme, phone]) => {
   console.log(''.padEnd(20), lost ? `DIFFERENT after losing the graphics card: ${lost} pixels` : 'same after losing the graphics card')
   await page.close()
 }))
-await Promise.all([false, true].map(async (phone) => {
+await Promise.all([false, true].filter((phone) => chosen.includes(phone ? 'switching-phone' : 'switching')).map(async (phone) => {
   const page = await browser.newPage({ viewport: { width: 640, height: 360 }, isMobile: phone, hasTouch: phone })
   page.on('pageerror', (e) => (console.error(e.message), (failed = true)))
   await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)

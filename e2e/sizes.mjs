@@ -1,6 +1,7 @@
 /**
  * Opens every screen of a six-player game at many sizes, turning it back and forth, and checks that
- * nothing is cut off, covered, or on top of something else. Run with `npm run test:sizes`.
+ * nothing is cut off, covered, or on top of something else. Run with `npm run test:sizes`, or add
+ * `-- front`, `lesson`, `lobby`, `defending` or `attacking` to only look at those screens.
  */
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -105,11 +106,17 @@ async function behindTitle(page) {
   }, picture.toString('base64'))
 }
 
-async function person() {
+/** With `blank`, the table is worked out as always but never drawn, which takes far longer than everything that is checked. */
+async function person(blank) {
   // Only the layout matters here, and fewer pixels are quicker to draw.
   const context = await browser.newContext({ viewport: { width: 560, height: 400 }, reducedMotion: 'reduce', deviceScaleFactor: 0.5 })
+  if (blank) {
+    await context.addInitScript(() => {
+      for (const draw of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) WebGL2RenderingContext.prototype[draw] = () => {}
+    })
+  }
   const page = await context.newPage()
-  // Three pages at once share a processor that also has to do the work of a graphics card.
+  // Several pages at once share a processor that also has to do the work of a graphics card.
   page.setDefaultTimeout(60_000)
   page.on('pageerror', (e) => errors.push(e.message))
   return page
@@ -169,8 +176,8 @@ async function arrange(page, code, change) {
 
 try {
   // Independent of each other, so they run side by side.
-  const parts = [
-    async (page) => {
+  const parts = {
+    lesson: async (page) => {
       await page.goto(url)
       await page.fill('#name', 'Half typed')
       await page.click('#rules')
@@ -232,14 +239,15 @@ try {
       assert.equal(await page.locator('#app.teaching, .lesson').count(), 0)
       await everySize(page, 'back in the game', SIZES.slice(0, 4))
     },
-    async (page) => {
+    front: async (page) => {
       await page.goto(url)
       await everySize(page, 'front page', [
         ...SIZES.filter((_, i) => i < 2 || i % 2),
         // A small iPhone, from its home screen and in Safari. The cards only just fit on the first.
         [375, 667, { top: 20 }], [375, 553],
       ])
-      await page.goto('about:blank')
+    },
+    lobby: async (page) => {
       await page.goto(`${url}#ABC234`)
       await page.waitForSelector('text=You are invited to room')
       await everySize(page, 'invitation')
@@ -263,7 +271,7 @@ try {
       await page.waitForSelector('#tray')
       await everySize(page, 'choosing a reaction')
     },
-    async (page) => {
+    defending: async (page) => {
       const code = await host(page)
       await deal(page)
       await arrange(page, code, () => {})
@@ -275,7 +283,7 @@ try {
       await page.click('#menu')
       await everySize(page, 'menu', SIZES.slice(0, 8))
     },
-    async (page) => {
+    attacking: async (page) => {
       const code = await host(page)
       await deal(page)
       await arrange(page, code, ({ game, members, right }) => {
@@ -344,8 +352,10 @@ try {
       })
       if (!(await page.isDisabled('#again'))) problems.push('result: can deal again with nobody left to play')
     },
-  ]
-  await Promise.all(parts.map(async (part) => part(await person())))
+  }
+  const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)
+  for (const part of chosen) assert.ok(part in parts, `There is no ${part}, only ${Object.keys(parts).join(', ')}`)
+  await Promise.all(chosen.map(async (part) => parts[part](await person(part !== 'front'))))
 
   assert.deepEqual(errors, [])
   assert.equal(problems.length, 0, `\n${problems.join('\n')}`)

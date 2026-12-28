@@ -129,7 +129,8 @@ npm run test:app    # plays from a phone's home screen, and comes back after the
 npm run bench       # times the renderer on a fixed position
 npm run bench:floor # the least that drawing could cost with the same picture
 npm run bench:switch # times switching between tables
-npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card and switching tables
+npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card and switching tables;
+                    # add for example `-- mansion` or `-- switching` to check only that part
 npm run previews    # takes the pictures of the tables that the host chooses from again
 npm run invites     # takes the pictures that chat apps show with a link again
 npm run icons       # draws the icons for home screens again, from bench/icon.svg
