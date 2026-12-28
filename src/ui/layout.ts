@@ -208,6 +208,28 @@ export class Layout {
     return Math.max(112, Math.min(this.height * 0.235, this.portrait ? 150 : 230))
   }
 
+  /** How many table units a CSS pixel takes up this far in front of the camera. */
+  private perPixel(distance: number): number {
+    return (2 * distance * Math.tan((this.fov * Math.PI) / 360)) / this.height
+  }
+
+  /** A card pulled out of your hand, with its middle at `x`, `y` on screen. It is in front of the others, and the same size. */
+  draggedSpot({ x, y }: Screen): Spot {
+    const distance = HAND_DISTANCE - 1
+    const perPx = this.perPixel(distance)
+    return {
+      pos: new Vector3((x - this.width / 2) * perPx, (this.height / 2 - y) * perPx, -distance),
+      quat: new Quaternion(),
+      scale: (this.handHeight() * perPx) / CARD_H,
+      inHand: true,
+    }
+  }
+
+  /** Whether a card with its middle this far down the screen has been pulled out of your hand. */
+  clearOfHand(y: number): boolean {
+    return y < this.height - this.bottom - 14 - this.handHeight() * 1.05
+  }
+
   /** `lift` says how far each card is raised, as a part of its height. */
   hand(cards: readonly Card[], trump: Suit, lift: (card: Card) => number): { spots: Spot[]; slots: HandSlot[] } {
     const h = this.handHeight()
@@ -221,7 +243,7 @@ export class Layout {
     const step = units > 0 ? Math.min(w * 0.82, (room - w) / units) : 0
     const left = this.width / 2 - (units * step) / 2
     const turn = Math.min(0.035, 0.32 / Math.max(1, cards.length))
-    const perPx = (2 * HAND_DISTANCE * Math.tan((this.fov * Math.PI) / 360)) / this.height
+    const perPx = this.perPixel(HAND_DISTANCE)
 
     const floor = this.height - this.bottom - 14
     const slots: HandSlot[] = []

@@ -57,3 +57,22 @@ describe('upright and on its side', () => {
     }
   })
 })
+
+describe('a card dragged out of the hand', () => {
+  it.each([[390, 844], [844, 390], [1280, 720]] as const)('stays under the pointer at %i by %i', (width, height) => {
+    const { layout, view } = frame(width, height)
+    for (const at of [{ x: 20, y: 30 }, { x: width / 2, y: height / 2 }, { x: width - 10, y: height - 40 }]) {
+      const { pos, scale } = layout.draggedSpot(at)
+      const onScreen = (dy: number) => view.toScreen(view.camera.localToWorld(pos.clone().add(new Vector3(0, dy * CARD_H * scale, 0))))
+      expect(onScreen(0).x).toBeCloseTo(at.x)
+      expect(onScreen(0).y).toBeCloseTo(at.y)
+      expect(onScreen(-0.5).y - onScreen(0.5).y).toBeCloseTo(layout.handHeight())
+    }
+  })
+  it.each(NARROW)('is out of the hand above it, but not where it belongs, at %i by %i', (width, height) => {
+    const { layout, view } = frame(width, height)
+    const { spots } = layout.hand(['Spades6', 'Hearts7', 'Clubs8'], 'Clubs', () => 0.24)
+    for (const { pos } of spots) expect(layout.clearOfHand(view.toScreen(view.camera.localToWorld(pos.clone())).y)).toBe(false)
+    expect(layout.clearOfHand(layout.tableRoom().bottom)).toBe(true)
+  })
+})
