@@ -46,11 +46,13 @@ export function once<T>(make: () => Work<T>): Lazy<T> {
   })
 }
 
+export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
 /** Milliseconds that go into a job before the browser gets a turn, if it can't say how long it can wait. */
 const SLICE = 6
 
 /** Waits until the browser has nothing better to do, and returns a way to ask whether that is still so. Safari can't tell, so there it only leaves gaps. */
-const spare = () => new Promise<() => boolean>((resolve) => {
+export const spare = () => new Promise<() => boolean>((resolve) => {
   if (typeof requestIdleCallback === 'function') return void requestIdleCallback((idle) => resolve(() => idle.timeRemaining() > 1), { timeout: 500 })
   setTimeout(() => {
     const end = performance.now() + SLICE

@@ -6,8 +6,14 @@ import { buildFurniture } from './furniture'
 import type { Furniture } from './furniture'
 import type { Picture } from './picture'
 import { SETTINGS } from './settings'
-import { inSpareTime, once } from './work'
+import { inSpareTime, once, pause, spare } from './work'
 import type { Lazy } from './work'
+
+/**
+ * After each thing it gets ready, the graphics card is left alone for this many times as long as that took.
+ * Everything else on the screen needs it too, other tabs included, and without a real one it is slow.
+ */
+const REST = 3
 
 export class Showroom {
   private tables = new Map<string, Lazy<Furniture>>()
@@ -54,8 +60,14 @@ export class Showroom {
   private async prepareOne(key: string, build: Lazy<Furniture>, wanted: () => boolean): Promise<void> {
     if (!(await inSpareTime(build.ahead(), wanted))) return
     const { objects } = build()
-    await this.picture.compile(objects)
-    if (await inSpareTime(this.picture.load(objects), wanted)) this.loaded.add(key)
+    for (const object of objects) {
+      await spare()
+      if (!wanted()) break
+      const start = performance.now()
+      await this.picture.load(object)
+      await pause((performance.now() - start) * REST)
+    }
+    if (wanted()) this.loaded.add(key)
     else if (!this.loaded.has(key)) this.picture.unload(objects)
   }
 

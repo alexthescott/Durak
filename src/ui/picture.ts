@@ -1,6 +1,6 @@
 /** Turns the scene into pixels, and as few of them as possible. */
 import {
-  ACESFilmicToneMapping, Box2, Group, HalfFloatType, Mesh, PCFShadowMap, PMREMGenerator, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
+  ACESFilmicToneMapping, Box2, HalfFloatType, Mesh, PCFShadowMap, PMREMGenerator, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import type { Color, Material, Matrix4, Object3D, PerspectiveCamera, Scene, SpotLight } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -9,7 +9,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { GlowingOutput, ReusableBloom } from './bloom'
 import { Mask, boxAround } from './patches'
 import type { Patch } from './patches'
-import type { Work } from './work'
+import { pause } from './work'
 
 /** What changed since the last time, apart from where things are. */
 export interface Changes {
@@ -167,35 +167,44 @@ export class Picture {
     return true
   }
 
-  /** Compiles what it takes to draw `objects`, which needn't be in the scene. The browser does it on the side if it can. */
-  async compile(objects: Object3D[]): Promise<void> {
-    const { renderer } = this
-    const group = new Group().add(...objects)
-    // What is compiled depends on where it will be drawn.
-    renderer.setRenderTarget(this.aside)
-    const compiled = renderer.compileAsync(group, this.camera, this.scene)
-    renderer.setRenderTarget(null)
-    group.clear()
-    await compiled
-  }
-
-  /** Sends `objects`, which mustn't be in the scene, to the graphics card, so that nothing has to wait when they are. */
-  *load(objects: Object3D[]): Work<void> {
-    for (const texture of texturesOf(objects)) {
-      this.renderer.initTexture(texture)
-      yield
-    }
+  /**
+   * Has the graphics card do all it must before it can draw `object`, so that nothing has to wait when it
+   * comes into the scene. Done once the card has really finished.
+   */
+  async load(object: Object3D): Promise<void> {
+    await this.compile(object)
+    // It may have come into the scene meanwhile, and then it was drawn already.
+    if (object.parent) return
+    for (const texture of texturesOf([object])) this.renderer.initTexture(texture)
     // Graphics cards put off the last of the work until something is really drawn.
-    for (const object of objects) {
-      this.drawUnseen(object)
-      yield
-    }
+    this.drawUnseen(object)
     if (this.composer && !this.bloomed) {
       this.bloomed = true
       const { writeBuffer, readBuffer } = this.composer
       this.bloom.render(this.renderer, writeBuffer, readBuffer, 0, false)
       this.renderer.setRenderTarget(null)
     }
+    await this.finished()
+  }
+
+  /** Compiles what it takes to draw `object`. The browser does it on the side if it can. */
+  private async compile(object: Object3D): Promise<void> {
+    if (object.parent) return
+    const { renderer } = this
+    // What is compiled depends on where it will be drawn.
+    renderer.setRenderTarget(this.aside)
+    const compiled = renderer.compileAsync(object, this.camera, this.scene)
+    renderer.setRenderTarget(null)
+    await compiled
+  }
+
+  /** Waits for the graphics card to do all it was given, without holding up the page. */
+  private async finished(): Promise<void> {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    while (fence && !gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) await pause(4)
+    gl.deleteSync(fence)
   }
 
   /** Has the graphics card do everything for `object` except change a pixel: the mask is closed. */
