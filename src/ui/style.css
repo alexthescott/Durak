@@ -27,6 +27,9 @@
 /* Without `manipulation`, tapping twice in quick succession zooms in on iPads. Pinching still works. */
 * { box-sizing: border-box; margin: 0; touch-action: manipulation; }
 html, body { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Opened from the home screen, iPhones make the page too short by the height of the clock, which leaves an empty
+   bar at the bottom. They only stretch it to the whole screen if the page itself asks for that height. */
+@media (display-mode: standalone), (display-mode: fullscreen) { html { height: 100vh; } }
 body {
   background: var(--shade);
   color: var(--paper);
