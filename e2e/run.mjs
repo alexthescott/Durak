@@ -65,6 +65,19 @@ async function playUntil(pages, stop) {
 }
 const cardsOf = (page) => page.locator('.keys button[id^=card]').evaluateAll((els) => els.map((e) => e.id).sort())
 
+/**
+ * Waits until nothing changes unless someone plays. Players with nothing to add pass by themselves
+ * after up to three seconds, which can end a round and give everyone new cards.
+ */
+async function settled(pages) {
+  const state = async () => JSON.stringify(await Promise.all(pages.map(async (p) => [await cardsOf(p), await p.locator('.status').allTextContents()])))
+  let last
+  for (let since = Date.now(); Date.now() - since < 3500; await pages[0].waitForTimeout(100)) {
+    const now = await state()
+    if (now !== last) [last, since] = [now, Date.now()]
+  }
+}
+
 try {
   const [alex, sam, kim] = await Promise.all(['Alex', 'Sam', 'Kim'].map(person))
 
@@ -201,8 +214,7 @@ try {
   log('first relay is down')
   await playUntil(everyone, (i) => i >= 6)
 
-  // Settle, so a move still in flight isn't mistaken for a changed hand.
-  await sam.waitForTimeout(600)
+  await settled(everyone)
   const before = await cardsOf(sam)
   await sam.reload()
   await sam.waitForSelector('.keys', { state: 'attached' })
