@@ -30,6 +30,7 @@ import { clearReactions, followReactions, popUp, reactionTray } from './reaction
 import { PAGES } from './rules'
 import { tablePicture } from './previews'
 import { SETTINGS } from './settings'
+import { loadRecordings } from './recordings'
 import { cuesFor, playCues, playReaction } from './sound'
 import { TableScene } from './table'
 import { bounceLine, boutLine, cardCount, playLines, statusLine, stoppedLine, storyLines, swapLine, tableLines } from './text'
@@ -192,7 +193,7 @@ function toggle(pref: Pref, label: string): HTMLElement {
         // So that turning the sound on also shows what it sounds like.
         allowSound()
         if (pref === 'nudge') setTimeout(nudge, 100)
-        if (pref === 'sounds') setTimeout(() => playCues([{ sound: 'attack', at: 0 }, { sound: 'defend', at: 250 }]), 100)
+        if (pref === 'sounds' && isOn('sounds')) void loadRecordings().then(() => setTimeout(() => playCues([{ sound: 'attack', at: 0 }, { sound: 'defend', at: 250 }]), 100))
         update()
       },
     }),
@@ -967,6 +968,7 @@ async function start(): Promise<void> {
   dialog.addEventListener('click', (e) => { if (pressedBeside && beside(e)) dialog.close() })
   // Browsers stay silent until the player has touched the page.
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, allowSound)
+  if (isOn('sounds')) void loadRecordings()
   everySecond(() => {
     room?.tick()
     if (room && !room.view) update()

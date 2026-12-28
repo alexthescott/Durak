@@ -1,7 +1,9 @@
-/** What the table sounds like. Everything is made here from noise and tones, so there are no files to load. */
+/** What the table sounds like. Cards are recordings. Reactions and the fool's cap are made here from noise and tones. */
 import type { GameView } from '../engine/view'
 import type { Reaction } from '../net/reactions'
 import { isOn, speaker } from './device'
+import { playRecording } from './recordings'
+import type { Kind } from './recordings'
 
 export type Sound = 'deal' | 'draw' | 'attack' | 'defend' | 'bounce' | 'swap' | 'taking' | 'clear' | 'take' | 'fool'
 export interface Cue {
@@ -74,7 +76,7 @@ function noise(audio: BaseAudioContext): AudioBuffer {
   return buffer
 }
 
-/** The two things everything is made of. Times are in seconds from the start of the sound. */
+/** What every sound is made of. Times are in seconds from the start of the sound. */
 class Kit {
   constructor(private audio: BaseAudioContext, private start: number) {}
 
@@ -115,15 +117,13 @@ class Kit {
     source.stop(begin + length)
   }
 
-  /** A card put down on the table. No two sound quite the same. */
-  slap(at: number, hard: number): void {
-    const vary = 0.9 + Math.random() * 0.2
-    this.rustle(at, 0.07, 0.5 * hard, 1700 * vary)
-    this.tone(at, 0.09, 0.3 * hard, 170 * vary, 80)
+  /** Real cards, which vary by themselves. */
+  cards(kind: Kind, at: number, loud: number, length?: number): void {
+    playRecording(this.audio, kind, this.start + at, loud, length)
   }
-  /** Cards coming off the deck. */
+  /** Cards coming off the deck, one after another. Hands are never perfectly even. */
   flicks(count: number, step: number): void {
-    for (let i = 0; i < count; i++) this.rustle(i * step, 0.045, 0.16, 3000 + Math.random() * 1200)
+    for (let i = 0; i < count; i++) this.cards('slide', (i + Math.random() * 0.3) * step, 0.2, 0.12)
   }
   bell(at: number, loud: number): void {
     const vary = 0.94 + Math.random() * 0.12
@@ -135,18 +135,18 @@ const SOUNDS: Record<Sound, (kit: Kit, cards: number) => void> = {
   // The same pace as in table.ts.
   deal: (kit, cards) => kit.flicks(cards, Math.min(0.06, 1.5 / cards)),
   draw: (kit, cards) => kit.flicks(cards, 0.08),
-  attack: (kit) => kit.slap(0, 0.8),
-  defend: (kit) => kit.slap(0, 1.15),
+  attack: (kit) => kit.cards('place', 0, 0.7),
+  defend: (kit) => kit.cards('place', 0, 0.9),
   bounce: (kit) => {
-    kit.slap(0, 0.8)
-    kit.tone(0.05, 0.16, 0.12, 300, 640, 'triangle')
+    kit.cards('place', 0, 0.7)
+    kit.cards('slide', 0.08, 0.6)
   },
   swap: (kit) => kit.flicks(2, 0.14),
-  taking: (kit) => kit.tone(0, 0.22, 0.12, 260, 170, 'triangle'),
-  clear: (kit) => kit.rustle(0, 0.3, 0.2, 900, 2200, 0.1),
+  taking: (kit) => kit.cards('fan', 0, 0.5),
+  clear: (kit) => kit.cards('shove', 0, 0.4),
   take: (kit) => {
-    kit.rustle(0, 0.42, 0.34, 2200, 600, 0.12)
-    kit.slap(0.36, 0.6)
+    kit.cards('shove', 0, 0.55)
+    kit.cards('place', 0.36, 0.5)
   },
   // The cap lands, bounces twice with its bells ringing, and then a tune for the fool.
   fool: (kit) => {
