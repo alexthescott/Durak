@@ -125,4 +125,7 @@ export function storyLines(view: GameView, me: string, nameOf: (id: string) => s
   return out
 }
 
+/** What goes with a shared link. Guests can share it too, so it names the host and not the sender. */
+export const inviteLine = (host: string, code: string): string => `Join ${host}'s game of Durak in room ${code}`
+
 export const cardCount = (n: number): string => plural(n, 'card')

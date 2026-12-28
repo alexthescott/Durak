@@ -33,7 +33,7 @@ import { SETTINGS } from './settings'
 import { loadRecordings } from './recordings'
 import { cuesFor, playCues, playReaction } from './sound'
 import { TableScene } from './table'
-import { bounceLine, boutLine, cardCount, playLines, statusLine, stoppedLine, storyLines, swapLine, tableLines } from './text'
+import { bounceLine, boutLine, cardCount, inviteLine, playLines, statusLine, stoppedLine, storyLines, swapLine, tableLines } from './text'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const ui = $('ui')
@@ -110,7 +110,7 @@ async function copyInvite(code: string): Promise<void> {
 async function invite(code: string): Promise<void> {
   if (!canShare()) return copyInvite(code)
   try {
-    await share(`You're invited to play Durak in room ${code}`, inviteLink(code))
+    await share(inviteLine(room!.view!.members.find((m) => m.host)!.name, code), inviteLink(code))
   } catch {
     await copyInvite(code)
   }
