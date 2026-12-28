@@ -117,6 +117,8 @@ export class TableScene {
   private shown: ThemeId = 'classic'
   private setting: Setting = SETTINGS.classic
   private back: BackId = this.setting.back
+  /** The cards that are wanted, likewise. */
+  private deck: BackId = this.back
   private bodies = new InstancedMesh(cardBodyGeometry(), backMaterial(this.back), MAX_CARDS)
   private cards = new Map<string, CardMesh>()
   private outlines: Mesh[] = []
@@ -209,9 +211,12 @@ export class TableScene {
   }
 
   setTheme(theme: ThemeId, deck: DeckId = 'match'): void {
-    this.setBack(deck === 'match' ? SETTINGS[theme].back : deck)
-    if (theme === this.theme) return
+    this.deck = deck === 'match' ? SETTINGS[theme].back : deck
+    const other = theme !== this.theme
     this.theme = theme
+    // The cards change together with the table.
+    if (theme === this.shown || this.waiting) this.setBack(this.deck)
+    if (!other) return
     if (this.showroom.has(this.look)) this.enter()
     else void this.fetchTable()
   }
@@ -276,6 +281,7 @@ export class TableScene {
     this.shown = this.theme
     this.setting = SETTINGS[this.theme]
     this.waiting = false
+    this.setBack(this.deck)
     this.applyLight()
     this.resize()
     // The front page needs none of the others.
