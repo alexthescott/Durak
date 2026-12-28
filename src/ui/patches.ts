@@ -67,6 +67,11 @@ export class Mask extends Group {
     this.visible = false
   }
 
+  /** Hides everything. */
+  close(): void {
+    this.holes.setDrawRange(0, 0)
+  }
+
   /** Opens a hole for each patch in a picture of `size`. Returns false if there are too many. */
   open(patches: Patch[], size: Vector2, background: Color): boolean {
     const { array } = this.corners

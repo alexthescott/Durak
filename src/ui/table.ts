@@ -5,9 +5,9 @@ import type { Card } from '../engine/cards'
 import type { GameView, Options } from '../engine/view'
 import type { DeckId, ThemeId } from '../themes'
 import { FOV, TableCamera } from './camera'
-import { DESIGNS, faceTexture } from './decks'
+import { DESIGNS, backTexture, faceTexture } from './decks'
 import type { BackId } from './decks'
-import { Lights, buildFurniture, clearFurniture } from './furniture'
+import { Lights } from './furniture'
 import { FACE_UP, Layout, MAX_FAN, spin } from './layout'
 import type { HandSlot, Screen, Spot } from './layout'
 import { backMaterial, frontMaterial } from './materials'
@@ -17,6 +17,7 @@ import type { Patch } from './patches'
 import { Picture } from './picture'
 import { SETTINGS } from './settings'
 import type { Setting } from './settings'
+import { Showroom } from './showroom'
 
 interface CardMesh {
   /** The printed front, and the position of the whole card. Backs and sides are drawn all together. */
@@ -92,6 +93,7 @@ export class TableScene {
   /** Table, floor and everything lying about; replaced whole when the theme changes. */
   private furniture = new Group()
   private furnishedFor = ''
+  private showroom: Showroom
   /** The room taken up by what stands on the table. */
   private standing: Box3[] = []
   private lights = new Lights(this.scene)
@@ -126,9 +128,13 @@ export class TableScene {
     })
 
     this.picture = new Picture(canvas, this.scene, this.view.camera, this.lights.lamp, !this.touch.matches)
+    this.showroom = new Showroom(this.picture)
     this.applyLight()
     canvas.addEventListener('webglcontextrestored', () => this.restore())
-    document.addEventListener('visibilitychange', () => this.repaint())
+    document.addEventListener('visibilitychange', () => {
+      this.repaint()
+      this.prepareTables()
+    })
 
     new ResizeObserver(() => {
       this.resize()
@@ -165,26 +171,34 @@ export class TableScene {
   private setBack(back: BackId): void {
     if (back === this.back) return
     this.back = back
-    const old = this.bodies.material as MeshPhysicalMaterial
-    this.bodies.material = backMaterial(back)
-    old.map?.dispose()
-    old.dispose()
+    // A new material would have to be compiled.
+    const material = this.bodies.material as MeshPhysicalMaterial
+    material.map?.dispose()
+    material.map = backTexture(back)
     // The cards of a finished game are still lying there.
     for (const { face, front } of this.cards.values()) if (face && front) front.map = front.emissiveMap = faceTexture(face, back)
     this.repaint()
   }
 
-  /** Builds the table and its surroundings, unless they are already right. */
-  private furnish(rx: number, rz: number): void {
+  /** Brings in the table and its surroundings, unless they are already right. */
+  private furnish(): void {
     const { portrait } = this.layout
     const { closeUp } = this.view
     const key = [this.theme, portrait, closeUp].join()
     if (key === this.furnishedFor) return
     this.furnishedFor = key
-    clearFurniture(this.furniture)
-    const { objects, standing } = buildFurniture(this.setting, rx, rz, portrait, closeUp)
+    const { objects, standing } = this.showroom.get(this.theme, portrait, closeUp)
+    this.furniture.clear()
     this.furniture.add(...objects)
     this.standing = standing
+  }
+
+  /** Between games the host may pick any of the tables, so they are all made ready. */
+  private prepareTables(): void {
+    void this.showroom.prepare(() => {
+      const choosing = (!this.game || this.game.over) && !this.view.closeUp && !this.layout.bare && !document.hidden
+      return choosing ? this.layout.portrait : null
+    })
   }
 
   // --- What to show ---------------------------------------------------------------------------
@@ -196,6 +210,7 @@ export class TableScene {
     this.view.closeUp = true
     this.view.controls.enabled = false
     this.resize()
+    this.showroom.putAway(this.furniture.children)
   }
 
   /** Lays the front page again, after its form has moved. */
@@ -254,6 +269,7 @@ export class TableScene {
     this.layout.setSeats(ids, me)
     for (let i = 0; i < 40; i++) if (!this.cards.has(`deck:${i}`)) this.put(`deck:${i}`, null, this.layout.lobbyDeckSpot(i))
     this.redraw()
+    this.prepareTables()
   }
 
   /** Takes everything off the table, to go to or from the lesson or between its positions. */
@@ -274,6 +290,9 @@ export class TableScene {
     this.me = me
     this.layout.setSeats(game.players.map((p) => p.id), me)
     this.game = game
+    // Nobody can pick another table until this is over.
+    if (game.over) this.prepareTables()
+    else if (fresh) this.showroom.putAway(this.furniture.children)
     this.options = options
     this.selected = selected
     this.highlight = highlight
@@ -327,8 +346,7 @@ export class TableScene {
     this.picture.resize(width, height)
     this.glowStale = true
     this.view.reset()
-    const [rx, rz] = this.layout.portrait ? [3.7, 5.3] : this.setting.size
-    this.furnish(rx, rz)
+    this.furnish()
     this.settle()
     this.redraw()
   }
@@ -825,8 +843,10 @@ export class TableScene {
   /** Phones take the graphics card away from pages in the background. Everything on it is gone. */
   private restore(): void {
     this.picture.restore()
+    this.showroom.putAway(this.furniture.children)
     this.glowStale = true
     this.redraw()
+    this.prepareTables()
   }
 
   /** Puts the fool's cap where it is `t` seconds after being let go above the durak's seat. Returns false once it lies still. */

@@ -101,13 +101,15 @@ Handing the room over sends the whole game, every hand included, to the next hos
 
 Three.js draws the table with physically based materials, one lamp with soft shadows, and bloom on desktop. Almost all of the cost is shading pixels, so the game draws nothing while nothing visibly changes, and only the outlines of a card and its shadow while a card moves. `npm run bench:check` confirms that partial redraws give the same picture as redrawing everything, and `npm run bench:floor` works out the least that drawing could cost without changing the picture.
 
+A table is slow to make the first time: its textures are painted and its shaders compiled. While people gather in a room, the game makes all five in the browser's spare time and keeps them, so switching takes a single frame. Once a game starts, the four not in use are cleared from the graphics card. `npm run bench:switch` times it.
+
 ## Where the code is
 
 | Path | Contents |
 | --- | --- |
 | `src/engine` | Rules, per-player views and the computer players. `moves.ts` is how Hard plays, `bot.ts` makes the lower levels slip up, and `expert.ts` looks ahead. Doesn't use the network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. |
-| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards. `sound.ts` makes every sound from noise and tones, so there are no audio files. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
+| `src/ui` | The Three.js table and the interface. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards, and `showroom.ts` keeps the tables ready. `sound.ts` makes every sound from noise and tones, so there are no audio files. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
 | `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the tables, and draws the icons. |
 | `test`, `e2e` | Unit tests, and browser tests of a full game, a careless player, every screen at many sizes, and playing from the home screen. |
 
@@ -123,7 +125,8 @@ npm run test:sizes  # opens every screen at many window sizes, and checks that n
 npm run test:app    # plays from a phone's home screen, and comes back after the phone has closed the app
 npm run bench       # times the renderer on a fixed position
 npm run bench:floor # the least that drawing could cost with the same picture
-npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card
+npm run bench:switch # times switching between tables
+npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card and switching tables
 npm run previews    # takes the pictures of the tables that the host chooses from again
 npm run icons       # draws the icons for home screens again, from bench/icon.svg
 npm run build       # static site in dist/

@@ -1,14 +1,15 @@
 /** Turns the scene into pixels, and as few of them as possible. */
 import {
-  ACESFilmicToneMapping, Box2, HalfFloatType, Mesh, PCFShadowMap, PMREMGenerator, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
+  ACESFilmicToneMapping, Box2, Group, HalfFloatType, Mesh, PCFShadowMap, PMREMGenerator, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
-import type { Color, Matrix4, PerspectiveCamera, Scene, SpotLight } from 'three'
+import type { Color, Material, Matrix4, Object3D, PerspectiveCamera, Scene, SpotLight } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { GlowingOutput, ReusableBloom } from './bloom'
 import { Mask, boxAround } from './patches'
 import type { Patch } from './patches'
+import type { Work } from './work'
 
 /** What changed since the last time, apart from where things are. */
 export interface Changes {
@@ -38,16 +39,32 @@ function boundsOf(mesh: Mesh, project: (corner: Vector3) => Vector3, viewer: Mat
   return out
 }
 
+function meshesIn(objects: readonly Object3D[]): Mesh[] {
+  const out: Mesh[] = []
+  for (const object of objects) object.traverse((o) => void (o instanceof Mesh && out.push(o)))
+  return out
+}
+
+/** Every texture that `objects` are covered with, once each. */
+const texturesOf = (objects: readonly Object3D[]): Set<Texture> =>
+  new Set(meshesIn(objects).flatMap((mesh) => Object.values(mesh.material as Material).filter((v): v is Texture => v instanceof Texture)))
+
 export class Picture {
   readonly renderer: WebGLRenderer
   /** Null on phones, where bloom costs more battery than it's worth. */
   private composer: EffectComposer | null = null
+  /** Like the buffer the composer draws into, but tiny. Null on phones, which draw straight to the canvas. */
+  private aside: WebGLRenderTarget | null = null
   private bloom = new ReusableBloom(new Vector2(1, 1), 0.3, 0.5, 1.5)
   private output = new GlowingOutput()
   private scenery: RenderPass
   private mask = new Mask()
   /** Whether part of the picture has ever been drawn on its own. */
   private warm = false
+  /** Whether bloom has ever been worked out. */
+  private bloomed = false
+  /** The size and sharpness it was last given. */
+  private shape = ''
 
   constructor(
     canvas: HTMLCanvasElement, private scene: Scene, private camera: PerspectiveCamera, private lamp: SpotLight, readonly rich: boolean,
@@ -68,6 +85,7 @@ export class Picture {
 
     if (rich) {
       const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4, resolveDepthBuffer: false })
+      this.aside = target.clone()
       this.composer = new EffectComposer(this.renderer, target)
       this.composer.addPass(this.scenery)
       // Card stock sits just under the threshold: flames and polished brass glow, faces stay crisp.
@@ -90,12 +108,16 @@ export class Picture {
    * by itself, but the reflections were made on the card, so there is no copy.
    */
   restore(): void {
-    this.warm = false
+    this.warm = this.bloomed = false
     this.scene.environment?.dispose()
     this.addReflections()
   }
 
   resize(width: number, height: number): void {
+    // Even at the same size, it would make every buffer again.
+    const shape = [width, height, devicePixelRatio].join()
+    if (shape === this.shape) return
+    this.shape = shape
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
     this.renderer.setSize(width, height, false)
     this.composer?.setPixelRatio(this.renderer.getPixelRatio())
@@ -124,6 +146,7 @@ export class Picture {
     renderer.setScissorTest(partly)
     if (composer) {
       bloom.enabled = glow === 'fresh'
+      this.bloomed ||= bloom.enabled
       this.output.glow = glow === 'none' ? null : bloom.glow
       const { readBuffer } = composer
       readBuffer.scissorTest = partly
@@ -142,6 +165,67 @@ export class Picture {
       this.paint([[new Vector2(0, 0), new Vector2(2, 0), new Vector2(0, 2)]], { shadows: 'none', glow: glow === 'none' ? glow : 'same' })
     }
     return true
+  }
+
+  /** Compiles what it takes to draw `objects`, which needn't be in the scene. The browser does it on the side if it can. */
+  async compile(objects: Object3D[]): Promise<void> {
+    const { renderer } = this
+    const group = new Group().add(...objects)
+    // What is compiled depends on where it will be drawn.
+    renderer.setRenderTarget(this.aside)
+    const compiled = renderer.compileAsync(group, this.camera, this.scene)
+    renderer.setRenderTarget(null)
+    group.clear()
+    await compiled
+  }
+
+  /** Sends `objects`, which mustn't be in the scene, to the graphics card, so that nothing has to wait when they are. */
+  *load(objects: Object3D[]): Work<void> {
+    for (const texture of texturesOf(objects)) {
+      this.renderer.initTexture(texture)
+      yield
+    }
+    // Graphics cards put off the last of the work until something is really drawn.
+    for (const object of objects) {
+      this.drawUnseen(object)
+      yield
+    }
+    if (this.composer && !this.bloomed) {
+      this.bloomed = true
+      const { writeBuffer, readBuffer } = this.composer
+      this.bloom.render(this.renderer, writeBuffer, readBuffer, 0, false)
+      this.renderer.setRenderTarget(null)
+    }
+  }
+
+  /** Has the graphics card do everything for `object` except change a pixel: the mask is closed. */
+  private drawUnseen(object: Object3D): void {
+    const { renderer, scene, mask } = this
+    const { background } = scene
+    scene.background = null
+    scene.add(object)
+    mask.close()
+    mask.visible = true
+    renderer.autoClear = false
+    // For the canvas. The other target is this small anyway.
+    renderer.setScissor(0, 0, 1, 1)
+    renderer.setScissorTest(true)
+    renderer.setRenderTarget(this.aside)
+    renderer.render(scene, this.camera)
+    renderer.setRenderTarget(null)
+    renderer.autoClear = true
+    mask.visible = false
+    scene.remove(object)
+    scene.background = background
+  }
+
+  /**
+   * Frees what `objects` take up on the graphics card. three.js sends shapes and textures back by itself
+   * if they are drawn again. What was compiled for them stays, because that takes the longest by far.
+   */
+  unload(objects: readonly Object3D[]): void {
+    for (const mesh of meshesIn(objects)) mesh.geometry.dispose()
+    for (const texture of texturesOf(objects)) texture.dispose()
   }
 
   /** The part of the lamp's view that `points` cover, from 0 to 1. */

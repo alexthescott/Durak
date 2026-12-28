@@ -1,6 +1,6 @@
 /**
  * Checks that redrawing only the changed part of the picture gives the same picture as redrawing
- * all of it, and that the picture survives losing the graphics card:
+ * all of it, and that the picture survives losing the graphics card and switching between tables:
  * node bench/check.mjs [theme,theme...]
  */
 import { existsSync } from 'node:fs'
@@ -34,6 +34,18 @@ await Promise.all(runs.map(async ([theme, phone]) => {
   const lost = await page.evaluate((theme) => window.bench.compareRestored(theme), theme)
   failed ||= lost > 0
   console.log(''.padEnd(20), lost ? `DIFFERENT after losing the graphics card: ${lost} pixels` : 'same after losing the graphics card')
+  await page.close()
+}))
+await Promise.all([false, true].map(async (phone) => {
+  const page = await browser.newPage({ viewport: { width: 640, height: 360 }, isMobile: phone, hasTouch: phone })
+  page.on('pageerror', (e) => (console.error(e.message), (failed = true)))
+  await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)
+  await page.waitForSelector('body[ready]')
+  const switched = await page.evaluate((themes) => window.bench.compareSwitched(themes), themes)
+  const wrong = switched.filter((s) => s.different)
+  failed ||= wrong.length > 0
+  console.log(`switching${phone ? ' on a phone' : ''}`.padEnd(20), wrong.length ? 'DIFFERENT' : 'same picture')
+  for (const { theme, different } of wrong) console.log(`  ${theme}: ${different} pixels`)
   await page.close()
 }))
 await browser.close()

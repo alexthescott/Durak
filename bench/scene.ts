@@ -36,6 +36,8 @@ type Internals = {
   draw(): void
   frame: number
   shadowsStale: boolean
+  /** Not in builds from before there was one. */
+  showroom?: { preparing: boolean }
 }
 
 const bench = {
@@ -61,6 +63,61 @@ const bench = {
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(document.querySelector('canvas')!, 0, 0, width, height)
     return small.toDataURL('image/webp', 0.82)
+  },
+  /** People gathering around a table, with the host about to look at the others. */
+  gather(theme: ThemeId): void {
+    this.scene = new TableScene(document.querySelector('canvas')!)
+    this.scene.setTheme(theme)
+    this.scene.showLobby(['me'], 'me')
+    this.frame(true)
+    this.finish()
+  },
+  /** Waits until the other tables are ready. Returns the longest the page was held up meanwhile, in milliseconds. */
+  async prepared(): Promise<number> {
+    let [longest, last] = [0, performance.now()]
+    while (this.inner.showroom?.preparing) {
+      await new Promise((r) => setTimeout(r))
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }
+    // Whatever is timed next would have to wait for this.
+    this.finish()
+    return longest
+  },
+  /** Milliseconds from picking another table until the page can go on, and until it is on the screen. */
+  switchTo(theme: ThemeId): { held: number; shown: number } {
+    const t = performance.now()
+    this.scene!.setTheme(theme)
+    this.halt()
+    this.inner.draw()
+    this.halt()
+    const held = performance.now() - t
+    this.finish()
+    return { held, shown: performance.now() - t }
+  },
+  /** Goes around all the tables and back. Says how many pixels are different from the first time, and whether getting them ready showed. */
+  async compareSwitched(themes: ThemeId[]): Promise<{ theme: string; different: number }[]> {
+    const count = (a: Uint8Array, b: Uint8Array) => {
+      let n = 0
+      for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some((c) => a[i + c] !== b[i + c])) n++
+      return n
+    }
+    this.gather(themes[0]!)
+    const before = this.pixels()
+    await this.prepared()
+    const out = [{ theme: 'while the others were made ready', different: count(before, this.pixels()) }]
+    const first = themes.map((theme) => (this.switchTo(theme), this.pixels()))
+    // A game puts the other tables away, and its end brings them back.
+    this.scene!.update(view, 'me', optionsFor(view, 'me'), null)
+    const over: GameView = { ...view, over: { durak: 'b' } as GameView['over'] }
+    this.scene!.update(over, 'me', optionsFor(over, 'me'), null)
+    await this.prepared()
+    this.scene!.showLobby(['me'], 'me')
+    themes.forEach((theme, i) => {
+      this.switchTo(theme)
+      out.push({ theme, different: count(first[i]!, this.pixels()) })
+    })
+    return out
   },
   /** Waits for the GPU: reading a pixel back can't finish before the drawing has. */
   finish(): void {

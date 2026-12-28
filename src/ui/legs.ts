@@ -1,6 +1,7 @@
 /** What holds the table up. */
 import { CylinderGeometry, LatheGeometry, Mesh, Vector2 } from 'three'
 import type { BufferGeometry, Material } from 'three'
+import type { Finish } from './settings'
 
 /** A leg from the floor (0) to the table top (1), as [how high, how wide]. Widths are in table units. */
 type Profile = readonly (readonly [number, number])[]
@@ -8,7 +9,7 @@ type Profile = readonly (readonly [number, number])[]
 export interface Legs {
   /** Round legs are turned on a lathe; square ones just taper. */
   shape: 'square' | Profile
-  material: () => Material
+  material: Finish<Material>
   /** Where they stand, from the middle (0) to the edge (1). The front two show on either side of your hand. */
   at: [number, number]
 }

@@ -1,6 +1,6 @@
 /** What each theme looks like: the table, the floor, the light, and what's lying around. */
 import { Color, MeshPhysicalMaterial, MeshStandardMaterial, Vector2 } from 'three'
-import type { Material, Object3D } from 'three'
+import type { Material, Object3D, Texture } from 'three'
 import type { ThemeId } from '../themes'
 import type { BackId } from './decks'
 import { BULBOUS, COLUMN, PALACE } from './legs'
@@ -8,6 +8,14 @@ import type { Legs } from './legs'
 import * as props from './props'
 import { blanketEdge } from './meadow'
 import { carpet, felt, gingham, grass, marble, normalMap, planks, smudges, weave } from './surfaces'
+import { once } from './work'
+import type { Lazy, Work } from './work'
+
+/** Makes a new material each time. What takes long about it can be done ahead. */
+export interface Finish<M extends Material> {
+  (): M
+  ahead?: () => Work<void>
+}
 
 export interface Setting {
   shape: 'oval' | 'rect'
@@ -16,13 +24,13 @@ export interface Setting {
   /** How far the top stands above the floor. A blanket hardly does. */
   height: number
   thickness: number
-  top: () => Material
-  rim?: { material: () => MeshStandardMaterial; radius: number; lift: number }
+  top: Finish<Material>
+  rim?: { material: Finish<MeshStandardMaterial>; radius: number; lift: number }
   /** Bands set into the top, each `inset` from the edge. */
-  trim?: { material: () => MeshStandardMaterial; inset: number; width: number }[]
+  trim?: { material: Finish<MeshStandardMaterial>; inset: number; width: number }[]
   /** What it stands on. A blanket lies on the ground. */
   legs?: Legs
-  floor?: () => Material
+  floor?: Finish<Material>
   /** What meets the edge of the top, given its half width and half depth. */
   border?: (rx: number, rz: number) => Object3D
   background: string
@@ -42,7 +50,7 @@ export interface Setting {
   /** Whether anything here is bright enough to bloom. */
   glow: boolean
   /** Placed beside the deck and beside the discard pile, where nothing is ever dealt. */
-  props: () => Object3D[]
+  props: (() => Object3D)[]
   /** Interface colours: main accent, and the dark tint behind text. */
   accent: string
   shade: string
@@ -64,37 +72,25 @@ const inlay = (color: string) => new MeshStandardMaterial({ color, metalness: 1,
 const print = (color: string) => new MeshStandardMaterial({ color, roughness: 0.95 })
 
 /**
- * Remembers a texture, so coming back to a theme or turning a phone doesn't paint it again. three.js
- * sends it back to the graphics card by itself if it was thrown out in between.
+ * A material with a painted texture on it. The texture is painted once, so turning a phone doesn't
+ * paint it again.
  */
-function once<T>(make: () => T): () => T {
-  let made: T | undefined
-  return () => (made ??= make())
-}
+const coated = <T extends Texture, M extends Material>(texture: Lazy<T>, material: (map: T) => M): Finish<M> =>
+  Object.assign(() => material(texture()), { ahead: texture.ahead })
 
 const wood = (
   base: [number, number, number], count: number, span: number, gloss: number, contrast = 1, { size = 1024, floor = false } = {},
-) => {
-  const grain = once(() => planks(base, count, span, contrast, size, floor))
-  return () => {
-    const map = grain()
-    return new MeshPhysicalMaterial({
-      map,
-      // The grain is also felt: dark lines sit a little lower and the polish is worn in patches.
-      bumpMap: map,
-      bumpScale: 1.2,
-      roughness: 0.85 - gloss * 0.3,
-      roughnessMap: smudges(5, floor ? 0.12 : 0.4),
-      clearcoat: gloss,
-      clearcoatRoughness: 0.24,
-    })
-  }
-}
-const FELT = once(() => felt([143, 84, 17]))
-const GINGHAM = once(gingham)
-const LAWN = once(grass)
-const MARBLE = once(marble)
-const CARPET = once(carpet)
+) =>
+  coated(once(() => planks(base, count, span, contrast, size, floor)), (map) => new MeshPhysicalMaterial({
+    map,
+    // The grain is also felt: dark lines sit a little lower and the polish is worn in patches.
+    bumpMap: map,
+    bumpScale: 1.2,
+    roughness: 0.85 - gloss * 0.3,
+    roughnessMap: smudges(5, floor ? 0.12 : 0.4),
+    clearcoat: gloss,
+    clearcoatRoughness: 0.24,
+  }))
 
 export const SETTINGS: Record<ThemeId, Setting> = {
   classic: {
@@ -102,11 +98,11 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     size: [7.2, 4.9],
     height: 7,
     thickness: 0.3,
-    top: () => {
+    top: coated(once(() => felt([143, 84, 17])), (map) => {
       const nap = normalMap(256, () => Math.random() * 0.9)
       nap.repeat.set(1, 1)
       return new MeshPhysicalMaterial({
-        map: FELT(),
+        map,
         roughness: 0.95,
         normalMap: nap,
         normalScale: new Vector2(0.55, 0.55),
@@ -115,7 +111,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
         sheenRoughness: 0.5,
         sheenColor: new Color('#1f7a41'),
       })
-    },
+    }),
     rim: { material: wood([18, 58, 22], 3, 2, 0.7, 0.8, { size: 512 }), radius: 0.32, lift: 0 },
     trim: [
       { material: () => print('#b9a566'), inset: 0.62, width: 0.045 },
@@ -133,9 +129,9 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     reflections: 0.22,
     back: 'violet',
     glow: false,
-    props: () => [
-      placed(props.chips([[0, 9, 0, 0], [1, 6, -0.42, 0.52], [2, 4, 0.3, 0.62]]), -5.65, 0.95),
-      placed(props.chips([[2, 7, 0, 0], [0, 5, 0.44, 0.5], [1, 3, -0.2, 0.68], [0, 1, 0.12, 1.24]]), 5.55, 0.7),
+    props: [
+      () => placed(props.chips([[0, 9, 0, 0], [1, 6, -0.42, 0.52], [2, 4, 0.3, 0.62]]), -5.65, 0.95),
+      () => placed(props.chips([[2, 7, 0, 0], [0, 5, 0.44, 0.5], [1, 3, -0.2, 0.68], [0, 1, 0.12, 1.24]]), 5.55, 0.7),
     ],
     accent: '#d8d6ff',
     shade: '#06180d',
@@ -161,7 +157,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     reflections: 0.34,
     back: 'crimson',
     glow: true,
-    props: () => [placed(props.beer(), -5.6, 1.2, 0.95, 2.5), placed(props.pretzels(), -5.1, 2.65, 0.95), placed(props.peanuts(), 5.75, 1.6, 1), placed(props.beer(), 5.95, 0, 0.88, 0.4)],
+    props: [() => placed(props.beer(), -5.6, 1.2, 0.95, 2.5), () => placed(props.pretzels(), -5.1, 2.65, 0.95), () => placed(props.peanuts(), 5.75, 1.6, 1), () => placed(props.beer(), 5.95, 0, 0.88, 0.4)],
     accent: '#ffc873',
     shade: '#1c0d0a',
   },
@@ -171,11 +167,8 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     size: [7.3, 4.8],
     height: 0.05,
     thickness: 0.05,
-    top: () => new MeshStandardMaterial({ map: GINGHAM(), roughness: 1, normalMap: weave(), normalScale: new Vector2(0.5, 0.5) }),
-    floor: () => {
-      const map = LAWN()
-      return new MeshStandardMaterial({ map, bumpMap: map, bumpScale: 4, roughness: 0.95 })
-    },
+    top: coated(once(gingham), (map) => new MeshStandardMaterial({ map, roughness: 1, normalMap: weave(), normalScale: new Vector2(0.5, 0.5) })),
+    floor: coated(once(grass), (map) => new MeshStandardMaterial({ map, bumpMap: map, bumpScale: 4, roughness: 0.95 })),
     border: blanketEdge,
     background: '#4d7d2c',
     // The sun: far enough to light everything evenly, with crisp shadows.
@@ -188,11 +181,11 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     reflections: 0.3,
     back: 'sky',
     glow: false,
-    props: () => [
-      placed(props.watermelon(), 5.75, 1.35, 0.78, -0.25),
-      placed(props.lemonade(), -5.6, 1.3, 1),
-      placed(props.apple(), -6.2, 0.05, 0.8, 1),
-      placed(props.apple(), 6.3, 0.1, 0.8, 4),
+    props: [
+      () => placed(props.watermelon(), 5.75, 1.35, 0.78, -0.25),
+      () => placed(props.lemonade(), -5.6, 1.3, 1),
+      () => placed(props.apple(), -6.2, 0.05, 0.8, 1),
+      () => placed(props.apple(), 6.3, 0.1, 0.8, 4),
     ],
     accent: '#ffe07a',
     shade: '#16260d',
@@ -217,7 +210,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     reflections: 0.26,
     back: 'porcelain',
     glow: false,
-    props: () => [placed(props.tea(), -5.55, 1.3, 0.88, 2.6), placed(props.sushki(), 5.75, 1.6, 0.95), placed(props.tea(), 6.1, -0.05, 0.8, 0.5)],
+    props: [() => placed(props.tea(), -5.55, 1.3, 0.88, 2.6), () => placed(props.sushki(), 5.75, 1.6, 0.95), () => placed(props.tea(), 6.1, -0.05, 0.8, 0.5)],
     accent: '#cfe0ff',
     shade: '#24150b',
   },
@@ -227,14 +220,14 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     size: [7.2, 4.9],
     height: 6,
     thickness: 0.4,
-    top: () => new MeshPhysicalMaterial({ map: MARBLE(), roughness: 0.34, roughnessMap: smudges(6), clearcoat: 1, clearcoatRoughness: 0.08 }),
+    top: coated(once(marble), (map) => new MeshPhysicalMaterial({ map, roughness: 0.34, roughnessMap: smudges(6), clearcoat: 1, clearcoatRoughness: 0.08 })),
     trim: [
       { material: () => inlay('#c8933c'), inset: 0.55, width: 0.05 },
       { material: () => inlay('#c8933c'), inset: 0.67, width: 0.015 },
     ],
     rim: { material: () => new MeshStandardMaterial({ color: '#dba545', metalness: 1, roughness: 0.36, roughnessMap: smudges(1) }), radius: 0.3, lift: 0 },
     legs: { shape: PALACE, material: () => new MeshStandardMaterial({ color: '#dba545', metalness: 1, roughness: 0.36, roughnessMap: smudges(1) }), at: [0.8, 0.5] },
-    floor: () => new MeshStandardMaterial({ map: CARPET(), roughness: 1 }),
+    floor: coated(once(carpet), (map) => new MeshStandardMaterial({ map, roughness: 1 })),
     background: '#1a0509',
     lamp: { color: '#ffe0ae', intensity: 176.8, angle: 0.66, softness: 1, at: LOW_GLARE },
     fill: ['#fff0dc', 0.6],
@@ -245,7 +238,7 @@ export const SETTINGS: Record<ThemeId, Setting> = {
     reflections: 0.4,
     back: 'midnight',
     glow: true,
-    props: () => [placed(props.candelabra(), -5.65, 1.25, 1.05, 0.5), placed(props.wine(), 6, 0.35, 1), placed(props.coins(), 5.3, 2.05, 0.85, 1.9)],
+    props: [() => placed(props.candelabra(), -5.65, 1.25, 1.05, 0.5), () => placed(props.wine(), 6, 0.35, 1), () => placed(props.coins(), 5.3, 2.05, 0.85, 1.9)],
     accent: '#f0cd85',
     shade: '#1c080c',
   },

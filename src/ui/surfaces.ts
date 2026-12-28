@@ -1,15 +1,20 @@
-/** Painted textures for tables, blankets and floors. All of them tile, measured in card widths. */
+/**
+ * Painted textures for tables, blankets and floors. All of them tile, measured in card widths. The large
+ * ones take a tenth of a second or more, so they are painted a few rows at a time.
+ */
 import { CanvasTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace } from 'three'
 import { SUIT_PATHS } from './art'
 import { clouds, coarsely, noise2, smooth } from './noise'
+import { complete } from './work'
+import type { Work } from './work'
 
 type Ctx = CanvasRenderingContext2D
 
 /** Paints a square tile that covers `span` units of table. */
-function tile(size: number, span: number, paint: (ctx: Ctx, size: number) => void): CanvasTexture {
+function* tile(size: number, span: number, paint: (ctx: Ctx, size: number) => Work<void>): Work<CanvasTexture> {
   const el = document.createElement('canvas')
   el.width = el.height = size
-  paint(el.getContext('2d')!, size)
+  yield* paint(el.getContext('2d')!, size)
   const t = new CanvasTexture(el)
   t.colorSpace = SRGBColorSpace
   t.wrapS = t.wrapT = RepeatWrapping
@@ -18,8 +23,11 @@ function tile(size: number, span: number, paint: (ctx: Ctx, size: number) => voi
   return t
 }
 
+/** How many rows of points are painted in one go. */
+const ROWS = 8
+
 /** Paints a tile point by point. `colorAt` is given 0 to 1 across and down, and writes 0 to 255. */
-function pixels(ctx: Ctx, size: number, colorAt: (x: number, y: number, out: number[]) => void): void {
+function* pixels(ctx: Ctx, size: number, colorAt: (x: number, y: number, out: number[]) => void): Work<void> {
   const image = ctx.createImageData(size, size)
   const { data } = image
   const out = [0, 0, 0]
@@ -31,6 +39,7 @@ function pixels(ctx: Ctx, size: number, colorAt: (x: number, y: number, out: num
       data[i + 2] = out[2]!
       data[i + 3] = 255
     }
+    if (y % ROWS === 0) yield
   }
   ctx.putImageData(image, 0, 0)
 }
@@ -75,9 +84,9 @@ function softened(ctx: Ctx, size: number, blur: number, paint: (ctx: Ctx) => voi
  * Boards running left to right, sawn from logs: growth rings that bow into arches, fine fibres,
  * and open pores. `jointed` boards are cut to length and laid like a floor.
  */
-export function planks(
+export function* planks(
   base: [number, number, number], count: number, span: number, contrast = 1, size = 1024, jointed = false,
-): CanvasTexture {
+): Work<CanvasTexture> {
   const [hue, sat, light] = base
   // Darker wood is also redder.
   const ramp = Array.from({ length: 64 }, (_, i) => {
@@ -87,8 +96,8 @@ export function planks(
   const boards = Array.from({ length: count }, () => ({
     seed: Math.floor(between(0, 250)), tone: between(-0.12, 0.12), heart: between(-0.3, 1.3), joint: Math.random(),
   }))
-  return tile(size, span, (ctx) => {
-    pixels(ctx, size, (x, y, out) => {
+  return yield* tile(size, span, function* (ctx) {
+    yield* pixels(ctx, size, (x, y, out) => {
       const row = Math.min(count - 1, Math.floor(y * count))
       const across = y * count - row
       const board = boards[row]!
@@ -116,12 +125,12 @@ export function planks(
 }
 
 /** Short fibres pressed flat: brushed lighter and darker in patches, with the odd stray thread. */
-export function felt(base: [number, number, number]): CanvasTexture {
+export function* felt(base: [number, number, number]): Work<CanvasTexture> {
   const [hue, sat, light] = base
   const [dark, pale] = [rgb(`hsl(${hue} ${sat}% ${light * 0.72}%)`), rgb(`hsl(${hue} ${sat * 0.9}% ${light * 1.3}%)`)]
   const brushed = coarsely(64, (x, y) => clouds(x, y, 4, 3))
-  return tile(1024, 5, (ctx, size) => {
-    pixels(ctx, size, (x, y, out) => {
+  return yield* tile(1024, 5, function* (ctx, size) {
+    yield* pixels(ctx, size, (x, y, out) => {
       const t = brushed(x, y) * 0.55 + noise2(x * 256, y * 256, 256, 256) * 0.25 + Math.random() * 0.2
       for (let c = 0; c < 3; c++) out[c] = dark[c]! + (pale[c]! - dark[c]!) * t
     })
@@ -138,12 +147,12 @@ export function felt(base: [number, number, number]): CanvasTexture {
 }
 
 /** A checked cotton blanket that has been folded away in a drawer. */
-export function gingham(): CanvasTexture {
+export function* gingham(): Work<CanvasTexture> {
   const [white, red] = [[246, 241, 231], [200, 48, 54]]
   const CHECKS = 8
   const THREADS = 512
   const rumples = coarsely(64, (x, y) => (clouds(x, y, 8, 2) - 0.5) * 0.12)
-  return tile(2048, 12, (ctx, size) => {
+  return yield* tile(2048, 12, function* (ctx, size) {
     // Creases where it was folded: a bright ridge beside a dark one.
     const crease = (t: number) => {
       const d = (t * 3 - Math.round(t * 3)) * 130
@@ -151,7 +160,7 @@ export function gingham(): CanvasTexture {
     }
     const across = Float32Array.from({ length: size }, (_, i) => crease(i / size))
     const down = Float32Array.from({ length: size }, (_, i) => crease(i / size + 0.12))
-    pixels(ctx, size, (x, y, out) => {
+    yield* pixels(ctx, size, (x, y, out) => {
       const warp = (x * CHECKS) % 1 < 0.5 ? 1 : 0
       const weft = (y * CHECKS) % 1 < 0.5 ? 1 : 0
       // Half the threads run each way. Only one of the two is on top at any crossing.
@@ -166,8 +175,8 @@ export function gingham(): CanvasTexture {
   })
 }
 
-export function grass(): CanvasTexture {
-  return tile(1024, 6, (ctx, size) => {
+export function* grass(): Work<CanvasTexture> {
+  return yield* tile(1024, 6, function* (ctx, size) {
     ctx.fillStyle = '#23460f'
     ctx.fillRect(0, 0, size, size)
     ctx.lineCap = 'round'
@@ -187,6 +196,7 @@ export function grass(): CanvasTexture {
       }
       if (y < 30 || x < 12 || x > size - 12) wrapped(ctx, size, blade)
       else blade()
+      if (i % 200 === 0) yield
     }
     for (let i = 0; i < 26; i++) {
       const [x, y] = [between(12, size - 12), between(12, size - 12)]
@@ -205,15 +215,17 @@ export function grass(): CanvasTexture {
 }
 
 /** Black marble shot through with white and gold. */
-export function marble(): CanvasTexture {
+export function* marble(): Work<CanvasTexture> {
   // Veins follow the contours of warped noise, so they swell, thin out, and branch.
   const vein = (v: number, width: number) => Math.max(0, 1 - Math.abs(v - 0.5) / width)
   const shift = coarsely(256, (x, y) => (clouds(x, y, 4, 4) - 0.5) * 0.34)
+  yield
   const mists = coarsely(256, (x, y) => clouds(x + shift(x, y), y + shift(x + 0.37, y + 0.61), 3, 4) ** 2.4 * 62)
+  yield
   const gates = coarsely(64, (x, y) => smooth(0.42, 0.66, noise2(x * 5 + 2, y * 5, 5, 5)))
   const goldGates = coarsely(64, (x, y) => smooth(0.48, 0.7, noise2(x * 4, y * 4 + 2, 4, 4)))
-  return tile(1024, 9, (ctx, size) => {
-    pixels(ctx, size, (x, y, out) => {
+  return yield* tile(1024, 9, function* (ctx, size) {
+    yield* pixels(ctx, size, (x, y, out) => {
       const u = x + shift(x, y)
       const v = y + shift(x + 0.37, y + 0.61)
       const gate = gates(x, y)
@@ -232,8 +244,8 @@ export function marble(): CanvasTexture {
 }
 
 /** A crimson carpet with the four suits as its damask. */
-export function carpet(): CanvasTexture {
-  return tile(1024, 9, (ctx, size) => {
+export function* carpet(): Work<CanvasTexture> {
+  return yield* tile(1024, 9, function* (ctx, size) {
     ctx.fillStyle = '#5c0f1b'
     ctx.fillRect(0, 0, size, size)
     const cell = size / 4
@@ -271,6 +283,7 @@ export function carpet(): CanvasTexture {
         const shade = 0.62 + tuft * 0.5 + wear(x / size, y / size)
         for (let c = 0; c < 3; c++) image.data[i + c]! *= shade
       }
+      if (y % ROWS === 0) yield
     }
     ctx.putImageData(image, 0, 0)
   })
@@ -278,7 +291,7 @@ export function carpet(): CanvasTexture {
 
 /** Uneven wear, for roughness maps: bright is rough, dark is polished. */
 export function smudges(span: number, strength = 0.4): CanvasTexture {
-  const t = tile(512, span, (ctx, size) => {
+  const t = complete(tile(512, span, function* (ctx, size) {
     ctx.fillStyle = '#c8c8c8'
     ctx.fillRect(0, 0, size, size)
     softened(ctx, size, 14, (layer) => {
@@ -293,7 +306,7 @@ export function smudges(span: number, strength = 0.4): CanvasTexture {
         })
       }
     })
-  })
+  }))
   t.colorSpace = NoColorSpace
   return t
 }

@@ -3,35 +3,27 @@ import {
   Box3, CatmullRomCurve3, Color, DirectionalLight, ExtrudeGeometry, FogExp2, HemisphereLight, Mesh, Path, PlaneGeometry, Shape,
   ShapeGeometry, SpotLight, TubeGeometry, Vector3,
 } from 'three'
-import type { Group, MeshStandardMaterial, Object3D, Scene } from 'three'
+import type { Object3D, Scene } from 'three'
 import { buildLegs } from './legs'
 import { mergeStill } from './models'
 import type { Setting } from './settings'
+import type { Work } from './work'
 
-/** Throws away a table and frees what it took up on the graphics card. */
-export function clearFurniture(furniture: Group): void {
-  for (const old of [...furniture.children]) {
-    furniture.remove(old)
-    old.traverse((o) => {
-      if (!(o instanceof Mesh)) return
-      o.geometry.dispose()
-      for (const m of [o.material].flat() as MeshStandardMaterial[]) {
-        for (const map of [m.map, m.normalMap, m.bumpMap, m.roughnessMap]) map?.dispose()
-        m.dispose()
-      }
-    })
-  }
+/** A table and its surroundings, and how much room everything standing on it takes up. */
+export interface Furniture {
+  objects: Object3D[]
+  standing: Box3[]
 }
 
-/**
- * Builds a table reaching `rx` and `rz` from its middle. `closeUp` gives only an endless top. Also
- * says how much room everything standing on it takes up.
- */
-export function buildFurniture(
-  setting: Setting, rx: number, rz: number, portrait: boolean, closeUp: boolean,
-): { objects: Object3D[]; standing: Box3[] } {
+/** Builds a table. `portrait` is for upright phones, and `closeUp` gives only an endless top. */
+export function* buildFurniture(setting: Setting, portrait: boolean, closeUp: boolean): Work<Furniture> {
   const out: Object3D[] = []
   const { shape, thickness, height, top, rim, trim = [], legs, floor, border, props } = setting
+  /** How far it reaches from its middle. */
+  const [rx, rz] = portrait ? [3.7, 5.3] : setting.size
+  const finishes = closeUp ? [top] : [top, rim?.material, ...trim.map((t) => t.material), legs?.material, floor]
+  for (const finish of finishes) if (finish?.ahead) yield* finish.ahead()
+
   /** The outline of the top, or of something laid `inset` from its edge. */
   const trace = <T extends Path>(path: T, inset = 0): T => {
     const [x, z] = [rx - inset, rz - inset]
@@ -57,6 +49,7 @@ export function buildFurniture(
   surface.renderOrder = 3
   out.push(surface)
   if (closeUp) return { objects: out, standing: [] }
+  yield
 
   for (const { material, inset, width } of trim) {
     const band = trace(new Shape(), inset)
@@ -68,6 +61,7 @@ export function buildFurniture(
     out.push(strip)
   }
   if (border) out.push(...mergeStill([border(rx, rz)]))
+  yield
   if (rim) {
     const points = Array.from({ length: 96 }, (_, i) => {
       const a = (i / 96) * Math.PI * 2
@@ -94,7 +88,14 @@ export function buildFurniture(
     out.push(ground)
   }
   // The table on an upright phone is too small for anything but cards.
-  const things = portrait ? [] : props()
+  const things: Object3D[] = []
+  if (!portrait) {
+    for (const make of props) {
+      yield
+      things.push(make())
+    }
+    yield
+  }
   const standing = things.map((thing) => new Box3().setFromObject(thing))
   out.push(...mergeStill(things))
   return { objects: out, standing }

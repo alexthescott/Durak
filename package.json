@@ -16,6 +16,7 @@
     "test:app": "node e2e/app.mjs",
     "bench": "node bench/run.mjs",
     "bench:floor": "node bench/floor.mjs",
+    "bench:switch": "node bench/switch.mjs",
     "bench:check": "node bench/check.mjs",
     "previews": "node bench/previews.mjs",
     "icons": "node bench/icons.mjs"
