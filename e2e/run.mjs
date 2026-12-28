@@ -200,6 +200,11 @@ try {
   await playUntil(everyone, async () => (await Promise.all(everyone.map(isOver))).every(Boolean))
   const results = await Promise.all(everyone.map((p) => p.textContent('.result h2')))
   for (const p of everyone) assert.match(await p.textContent('.story'), /got out first\./)
+  const facts = await Promise.all(everyone.map((p) => p.locator('.facts li').allTextContents()))
+  for (const list of facts) assert.ok(list.length === 3 && list[0].startsWith('You '), list.join(' / '))
+  // Everyone reads the same about Alex, who comes first or right after the reader.
+  assert.equal(facts[1].find((f) => f.startsWith('Alex ')), facts[2].find((f) => f.startsWith('Alex ')))
+  log(`fun facts: ${facts[0].join(' ')}`)
   const fools = results.filter((r) => r === 'You are the durak').length
   assert.ok(fools === 1 || results.every((r) => r.startsWith('A draw')), results.join(' / '))
   log(`finished: ${results.join(' / ')}`)

@@ -112,10 +112,7 @@ export const tableLines = (view: GameView): string[] =>
 const listed = (words: readonly string[]): string =>
   words.length < 2 ? words.join() : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
 
-/** Fewer cards than this in one go is nothing to talk about. */
-const PILE = 6
-
-/** The story of a finished game: what the durak was left with, who got out first, and whatever else stood out. */
+/** The story of a finished game: what the durak was left with, and who got out first. */
 export function storyLines(view: GameView, me: string, nameOf: (id: string) => string): string[] {
   const { story, finished, players } = view
   if (!story) return []
@@ -125,13 +122,6 @@ export function storyLines(view: GameView, me: string, nameOf: (id: string) => s
   if (left.length > 0) out.push(`Left holding ${left.length > 2 ? cardCount(left.length) : listed(left.map((c) => `the ${cardName(c)}`))}.`)
   // With two players that is just the other one.
   if (players.length > 2 && finished.length > 0) out.push(`${who(finished[0]!)} got out first.`)
-
-  const top = (of: 'most' | 'bounces' | 'beaten') =>
-    players.map(({ id }) => ({ id, n: story.tally[id]?.[of] ?? 0 })).reduce((a, b) => (b.n > a.n ? b : a))
-  const [pile, bounces, beaten] = [top('most'), top('bounces'), top('beaten')]
-  if (pile.n >= PILE) out.push(`${who(pile.id)} took ${pile.n} cards in one go.`)
-  else if (bounces.n >= 3) out.push(`${who(bounces.id)} bounced ${bounces.n} attacks.`)
-  else if (beaten.n >= 3) out.push(`${who(beaten.id)} beat ${beaten.n} cards, more than anyone.`)
   return out
 }
 

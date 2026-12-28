@@ -319,14 +319,22 @@ try {
         members.push({ ...gone, id: 'newcomer', name: 'Late' })
         game.table = []
         game.over = { durak: me }
-        // As long a story as there can be.
+        // As long a story as there can be, and a fact for each of six people. The first five each did something the most.
         game.players[0].hand = ['Diamonds12', 'Diamonds13']
         game.finished = [members[2].id]
-        game.tally = { [me]: { most: 12, beaten: 0, bounces: 0 } }
+        for (const m of members) m.bot = false
+        const kinds = ['trumps', 'taken', 'most', 'beaten', 'added', 'bounces']
+        game.tally = Object.fromEntries(game.players.map((p, i) => [p.id, { ...Object.fromEntries(kinds.map((k) => [k, 5])), [kinds[i]]: 12 }]))
+        const trumps = Array.from({ length: 13 }, (_, i) => `Clubs${i + 2}`)
+        for (const t of Object.values(game.tally)) t.trumps = trumps.slice(0, t.trumps)
         room.durak = members[0].name
         members.forEach((m, i) => { m.losses = i + 3 })
       })
-      assert.match(await page.textContent('.story'), /queen of diamonds and the king of diamonds.* got out first.* 12 cards in one go/)
+      assert.match(await page.textContent('.story'), /queen of diamonds and the king of diamonds.* got out first/)
+      // The one who left before the end has no fact, and neither does whoever came after the deal.
+      assert.equal(await page.locator('.facts li').count(), 5)
+      // The widest code there can be, so that what fits doesn't depend on chance.
+      await page.evaluate(() => { document.querySelector('#invite strong').textContent = 'WWWWWW' })
       await everySize(page, 'result')
 
       await arrange(page, code, ({ game, members, me }) => {

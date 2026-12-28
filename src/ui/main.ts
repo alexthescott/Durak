@@ -22,6 +22,7 @@ import { deckPicture } from './decks'
 import { allowSound, canShare, isOn, keepAwake, nudge, setPref, share } from './device'
 import type { Pref } from './device'
 import { h, render } from './dom'
+import { factsFor } from './facts'
 import { deckTag, followView, gameRole, seatTag, showLabels } from './labels'
 import type { Screen } from './layout'
 import { Lesson } from './lesson'
@@ -45,6 +46,8 @@ let lastBout = 0
 let lastBounce: Card | undefined
 let searchingSince = 0
 let lastGame: GameView | undefined
+/** The people who were playing when the game ended. They keep their fun fact if they leave after it. */
+let finishers: string[] | undefined
 /** What was played last, in words. */
 let lastPlays: string[] = []
 let wasMyMove = false
@@ -307,7 +310,7 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
 
 /** What happened while nobody was looking at the table is not announced. */
 function catchUp(game: GameView | undefined): void {
-  lastGame = undefined
+  lastGame = finishers = undefined
   lastBout = game?.bout ?? 0
   lastBounce = latestBounce(game)?.attack
 }
@@ -591,7 +594,7 @@ function callPlayer(game: GameView, options: Options): boolean {
 }
 
 function showGame(game: GameView): void {
-  const { me } = room!
+  const { me, view } = room!
   const options = optionsFor(game, me)
   if (selected && !options.defences.has(selected) && !options.bounces.has(selected)) selected = null
   table.update(game, me, options, selected, true, isOn('highlight'))
@@ -606,13 +609,15 @@ function showGame(game: GameView): void {
   lastBounce = bounce?.attack
   playCues(cuesFor(lastGame, game))
 
+  finishers = game.over ? finishers ?? view!.members.filter((m) => !m.bot).map((m) => m.id) : undefined
+
   const myMove = callPlayer(game, options)
   // The toast announces bounces, trades, cards that stop someone taking, and finished rounds.
   // The screen is also redrawn when nothing was played, which must not cut the last play short.
   if (lastGame?.bout !== game.bout || JSON.stringify(lastGame.table) !== JSON.stringify(game.table)) {
     lastPlays = playLines(lastGame, game, me, nameOf)
   }
-  if (game.over) speak(resultTitle(game), ...storyLines(game, me, nameOf))
+  if (game.over) speak(resultTitle(game), ...storyLines(game, me, nameOf), ...facts(game).map(({ who, text }) => `${who} ${text}`))
   else speak(...lastPlays, statusLine(game, me, options, selected, nameOf))
   lastGame = game
 
@@ -718,6 +723,12 @@ function resultTitle(game: GameView): string {
   return durak === room!.me ? 'You are the durak' : `${room!.view!.durak ?? nameOf(durak)} is the durak`
 }
 
+/** Something fun about how each person played, your own first. */
+const facts = (game: GameView): { who: string; text: string; mine: boolean }[] =>
+  factsFor(game, finishers ?? [], room!.me, nameOf)
+    .map(({ id, text }) => ({ who: id === room!.me ? 'You' : nameOf(id), text, mine: id === room!.me }))
+    .sort((a, b) => Number(b.mine) - Number(a.mine))
+
 function result(game: GameView): HTMLElement {
   const { view } = room!
   const losers = view!.members.filter((m) => m.losses > 0).sort((a, b) => b.losses - a.losses)
@@ -725,6 +736,8 @@ function result(game: GameView): HTMLElement {
   return h('section', { class: 'panel result' },
     h('h2', {}, resultTitle(game)),
     h('p', { class: 'story' }, storyLines(game, room!.me, nameOf).join(' ')),
+    h('ul', { class: 'facts', 'aria-label': 'Fun facts' }, ...facts(game).map(({ who, text, mine }) =>
+      h('li', { class: mine ? 'mine' : '' }, h('b', {}, who), ` ${text}`))),
     losers.length > 0 && h('p', { class: 'tally' }, 'Times the fool: ', losers.map((m) => `${m.name} ${m.losses}`).join(', ')),
     host
       ? h('div', { class: 'row' },

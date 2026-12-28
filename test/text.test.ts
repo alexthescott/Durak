@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { optionsFor } from '../src/engine/view'
+import type { Card } from '../src/engine/cards'
 import type { GameView } from '../src/engine/view'
 import { playLines, statusLine, stoppedLine, storyLines, swapLine, tableLines } from '../src/ui/text'
 
@@ -58,22 +59,14 @@ describe('the table in words', () => {
 })
 
 describe('the story of a game', () => {
-  const none = { most: 0, beaten: 0, bounces: 0 }
-  const over = (story: GameView['story'], finished = ['c', 'a']): GameView => ({ ...view([]), deck: 0, over: { durak: 'b' }, finished, story })
+  const over = (left: Card[], finished = ['c', 'a']): GameView => ({ ...view([]), deck: 0, over: { durak: 'b' }, finished, story: { tally: {}, left } })
 
   it('is only told once it is over', () => {
     expect(storyLines(view([]), 'a', nameOf)).toEqual([])
   })
-  it('names the last cards, who got out first, and the biggest pile', () => {
-    const tally = { a: { ...none, bounces: 4 }, b: { ...none, most: 9 } }
-    expect(storyLines(over({ tally, left: ['Hearts7'] }), 'c', nameOf)).toEqual([
-      'Left holding the 7 of hearts.', 'You got out first.', 'Ben took 9 cards in one go.',
-    ])
-  })
-  it('finds something else to say when nobody took much', () => {
-    const tell = (tally: NonNullable<GameView['story']>['tally']) => storyLines(over({ tally, left: ['Hearts7', 'Clubs9'] }), 'b', nameOf)
-    expect(tell({ a: { ...none, bounces: 3 } })).toEqual(['Left holding the 7 of hearts and the 9 of clubs.', 'Cat got out first.', 'Ann bounced 3 attacks.'])
-    expect(tell({ b: { ...none, beaten: 8 } }).at(-1)).toBe('You beat 8 cards, more than anyone.')
-    expect(tell({})).toHaveLength(2)
+  it('names the last cards, and who got out first', () => {
+    expect(storyLines(over(['Hearts7']), 'c', nameOf)).toEqual(['Left holding the 7 of hearts.', 'You got out first.'])
+    expect(storyLines(over(['Hearts7', 'Clubs9']), 'b', nameOf)).toEqual(['Left holding the 7 of hearts and the 9 of clubs.', 'Cat got out first.'])
+    expect(storyLines(over(['Hearts7', 'Clubs9', 'Clubs10']), 'b', nameOf)[0]).toBe('Left holding 3 cards.')
   })
 })

@@ -45,11 +45,16 @@ export interface BoutResult {
 
 /** What someone got up to in a game, for telling the story of it afterwards. */
 export interface Tally {
-  /** The most cards they took in one go. */
+  /** The most cards they took in one go, and how many altogether. */
   most: number
+  taken: number
+  /** Every trump that was ever in their hand, once each. */
+  trumps: Card[]
   /** How many attacks they beat. */
   beaten: number
   bounces: number
+  /** Cards they added to an attack that had already begun. */
+  added: number
 }
 
 export interface Game {
@@ -86,7 +91,7 @@ export interface Game {
    * before this was kept. Only the Expert gets to use it: people have to remember for themselves.
    */
   known?: Record<string, Card[]>
-  /** By player. Someone who has done nothing worth telling is not in it. */
+  /** By player, from the first card on. Missing in games saved before this was kept. */
   tally?: Record<string, Tally>
   /** Set when the game ends. `durak` is null when the last players went out together. */
   over?: { durak: string | null }
@@ -149,8 +154,12 @@ const copy = (game: Game): Game => ({
   table: game.table.map((p) => ({ ...p })),
   finished: [...game.finished],
   known: { ...game.known },
-  tally: { ...game.tally },
+  ...(game.tally && { tally: { ...game.tally } }),
 })
+
+/** Notes which trumps are among the cards that just came into someone's hand. */
+const countTrumps = (game: Game, id: string, cards: readonly Card[]): void =>
+  count(game, id, ({ trumps }) => ({ trumps: [...trumps, ...cards.filter((c) => suitOf(c) === trumpOf(game) && !trumps.includes(c))] }))
 
 /** Notes that everyone saw these cards go to someone. */
 const reveal = (game: Game, id: string, cards: readonly Card[]): void => {
@@ -161,8 +170,9 @@ const forget = (game: Game, id: string, card: Card): void => {
 }
 
 const count = (game: Game, id: string, change: (soFar: Tally) => Partial<Tally>): void => {
-  const soFar = game.tally?.[id] ?? { most: 0, beaten: 0, bounces: 0 }
-  game.tally = { ...game.tally, [id]: { ...soFar, ...change(soFar) } }
+  const soFar = game.tally?.[id]
+  // Counting from halfway would tell a different story.
+  if (soFar) game.tally = { ...game.tally, [id]: { ...soFar, ...change(soFar) } }
 }
 
 export function newGame(ids: readonly string[], random: RandomInt): Game {
@@ -191,6 +201,7 @@ export function newGame(ids: readonly string[], random: RandomInt): Game {
     defender: '',
     table: [],
     finished: [],
+    tally: Object.fromEntries(players.map((p) => [p.id, { most: 0, taken: 0, trumps: p.hand.filter((c) => suitOf(c) === trump), beaten: 0, bounces: 0, added: 0 }])),
   }
   game.defender = nextWithCards(game, attacker)
   return game
@@ -241,6 +252,7 @@ export function play(before: Game, id: string, action: Action): Game {
       }
       discardFromHand(game, me, action.card)
       const newRank = !tableRanks(game.table).has(rankOf(action.card))
+      if (game.table.length > 0) count(game, id, ({ added }) => ({ added: added + 1 }))
       game.table.push({ attack: action.card, by: id })
       if (newRank) reopen(game)
       me.done = false
@@ -330,6 +342,7 @@ function swapTrump(game: Game, me: Player): void {
   game.trumpCard = game.deck[0] = two
   game.swap = { by: me.id, took }
   forget(game, me.id, two)
+  countTrumps(game, me.id, [took])
   reveal(game, me.id, [took])
 }
 
@@ -361,7 +374,8 @@ function endBout(game: Game, kind: BoutResult['kind']): void {
   if (kind === 'taken') {
     defender.hand.push(...cards)
     reveal(game, defender.id, cards)
-    count(game, defender.id, ({ most }) => ({ most: Math.max(most, cards.length) }))
+    count(game, defender.id, ({ most, taken }) => ({ most: Math.max(most, cards.length), taken: taken + cards.length }))
+    countTrumps(game, defender.id, cards)
   } else game.discard.push(...cards)
   const opener = game.table[0]!.by
   game.last = { kind, defender: defender.id, opener, cards }
@@ -416,6 +430,7 @@ function drawUp(game: Game, opener: string): void {
     while (p.hand.length < HAND_SIZE && game.deck.length > 0) {
       const card = game.deck.pop()!
       p.hand.push(card)
+      countTrumps(game, p.id, [card])
       // The last one has been lying face up all along.
       if (game.deck.length === 0) reveal(game, p.id, [card])
     }
