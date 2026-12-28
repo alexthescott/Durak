@@ -45,6 +45,7 @@ export class Lesson {
     document.getElementById('app')!.classList.add('teaching')
     table.onHand = (card) => this.press(card)
     table.onTarget = () => this.go(this.page + 1)
+    table.onDrop = (card) => this.press(card)
     table.onLayout = () => this.placeLabels()
     table.reset(true)
     addEventListener('keydown', this.onKey)
@@ -94,10 +95,12 @@ export class Lesson {
     else this.timer = window.setTimeout(() => this.act(later, PACE, false), wait)
   }
 
-  private press(card: Card): void {
+  /** Returns whether it was the card to play. */
+  private press(card: Card): boolean {
     const raised = yourCard(this.page)
     if (card === raised) this.go(this.page + 1)
     else this.around.toast(raised ? `Play the ${cardName(raised)} here, or press Next` : 'Press Next to go on')
+    return card === raised
   }
 
   /** Whether there is text below what fits. */

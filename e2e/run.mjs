@@ -131,7 +131,7 @@ try {
   await alex.click('#pref-autopass')
   await alex.click('dialog > button')
 
-  // Whoever opens does it with a real pointer on the 3D card.
+  // Whoever opens does it by dragging the 3D card.
   let opener
   for (const p of everyone) if ((await p.locator('.keys button', { hasText: 'playable' }).count()) === 6) opener = p
   assert.ok(opener, 'nobody can open')
@@ -145,11 +145,30 @@ try {
   }
   log('highlighting the playable cards can be switched off and on again')
 
-  await opener.mouse.move(280, 350)
-  await opener.mouse.down()
-  await opener.mouse.up()
+  const drag = async (page, ...stops) => {
+    await page.mouse.move(280, 350)
+    await page.mouse.down()
+    for (const [x, y] of stops) await page.mouse.move(x, y, { steps: 4 })
+    await page.mouse.up()
+  }
+  const waiting = everyone.find((p) => p !== opener)
+  await drag(waiting, [280, 170])
+  await waiting.waitForSelector('#toast.show')
+  await drag(opener, [280, 170], [280, 350])
+  // The phone can take a gesture for itself halfway.
+  const touch = await opener.context().newCDPSession(opener)
+  const finger = (type, ...touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints })
+  await finger('touchStart', { x: 280, y: 350 })
+  for (const y of [320, 250, 170]) await finger('touchMove', { x: 280, y })
+  await finger('touchCancel')
+  await opener.waitForTimeout(500)
+  for (const p of [waiting, opener]) assert.equal((await cardsOf(p)).length, 6, 'a card that was put back, or could not be played, has gone')
+  // Let go over the table, on top of nothing in particular.
+  await finger('touchStart', { x: 280, y: 350 })
+  for (const y of [320, 250, 170]) await finger('touchMove', { x: 280, y })
+  await finger('touchEnd')
   await opener.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 5)
-  log('played a card by clicking it on the table')
+  log('played a card by dragging it onto the table, but not by putting it back')
 
   await sam.click('#react')
   await sam.keyboard.press('Escape')

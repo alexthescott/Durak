@@ -38,6 +38,23 @@ interface CardMesh {
   held: boolean
 }
 
+/** A card being dragged out of your hand. */
+interface Drag {
+  card: Card
+  /** From the pointer to the middle of the card, so it doesn't jump. */
+  grip: Screen
+  /** Where the middle of the card is. */
+  at: Screen
+  /** The attack it would beat if it were let go now. */
+  over: Card | null
+  /** Let go and played, but the game hasn't answered yet. It lies where it was dropped until then. */
+  played: boolean
+}
+
+/** A press that moves further than this, in CSS pixels, drags the card. */
+const DRAG_FROM = 6
+/** How long a dropped card waits for the game to answer before it goes back to your hand. */
+const ANSWER_WITHIN = 1500
 /** Moving cards are redrawn once they have moved this many CSS pixels. Less can't be seen. */
 const VISIBLE_STEP = 0.33
 const MAX_CARDS = 64
@@ -59,6 +76,8 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3
 export class TableScene {
   onHand: (card: Card) => void = () => {}
   onTarget: (card: Card) => void = () => {}
+  /** A card from your hand was dropped on the table, maybe on an attack it beats. Returns whether that played it. */
+  onDrop: (card: Card, onto: Card | null) => boolean = () => false
   /** Fires when what is on the table changed, so labels need rebuilding. */
   onLayout: () => void = () => {}
   /** Fires when only the view moved, so labels need to follow. */
@@ -111,6 +130,7 @@ export class TableScene {
   private highlight = true
   private hovered: Card | null = null
   private handSlots: HandSlot[] = []
+  private drag: Drag | null = null
 
   constructor(private canvas: HTMLCanvasElement) {
     this.cap.visible = false
@@ -297,6 +317,7 @@ export class TableScene {
     this.selected = selected
     this.highlight = highlight
     if (this.hovered && !game.hand.includes(this.hovered)) this.hovered = null
+    if (this.drag && (game.over || !game.hand.includes(this.drag.card))) this.drag = null
 
     const dealing = deal && fresh && game.bout === 1 && game.table.length === 0 && !game.over
     if (before && !fresh && game.bout > before.bout) this.sweep(game, before)
@@ -372,6 +393,7 @@ export class TableScene {
     this.shadowsStale = this.pictureStale = this.glowStale = true
     this.capDrop = null
     this.hovered = null
+    this.drag = null
     this.handSlots = []
   }
 
@@ -605,7 +627,10 @@ export class TableScene {
     const held = game.over ? [] : game.hand
     const hand = this.hand(held)
     this.handSlots = hand.slots
-    held.forEach((card, i) => want.set(card, { face: card, spot: hand.spots[i]!, origin: deckTop, seat: this.me }))
+    held.forEach((card, i) => {
+      const spot = this.drag?.card === card ? this.layout.draggedSpot(this.drag.at) : hand.spots[i]!
+      want.set(card, { face: card, spot, origin: deckTop, seat: this.me })
+    })
 
     for (const [key, card] of this.cards) if (!want.has(key) && !card.leaving) this.drop(key)
 
@@ -665,8 +690,11 @@ export class TableScene {
     // The two may have come straight from your hand, where it could have been dimmed.
     this.tint(game.trumpCard, '#ffffff', '#000000')
     // Pointing at a card would otherwise still give away whether it can be played.
-    const pointed = this.selected ?? (this.highlight ? this.hovered : null)
-    const targets = (pointed && options.defences.get(pointed)) ?? []
+    const pointed = this.drag?.card ?? this.selected ?? (this.highlight ? this.hovered : null)
+    const beaten = (pointed && options.defences.get(pointed)) ?? []
+    // Over one of them, only that one is marked: it is what letting go would beat.
+    const { drag } = this
+    const targets = drag && (drag.over || !this.highlight) ? beaten.filter((c) => c === drag.over) : beaten
     targets.forEach((target, i) => {
       if (!this.outlines[i]) {
         const material = new MeshBasicMaterial({ toneMapped: false })
@@ -697,36 +725,141 @@ export class TableScene {
   private listen(): void {
     const { canvas } = this
     let pressed: Card | null = null
+    /** Where a press on a card in your hand began, if it can still turn into dragging it. */
+    let grabbed: { id: number; at: Screen; strayed: boolean } | null = null
     const point = (e: PointerEvent): Screen => {
       const box = canvas.getBoundingClientRect()
       return { x: e.clientX - box.left, y: e.clientY - box.top }
     }
     canvas.addEventListener('pointermove', (e) => {
       const at = point(e)
+      if (grabbed) {
+        if (e.pointerId !== grabbed.id) return
+        const { x, y } = grabbed.at
+        if (!this.drag && Math.hypot(at.x - x, at.y - y) > DRAG_FROM) this.pickUp(pressed!, grabbed.at)
+        if (this.drag) {
+          if (this.handAt(at) !== pressed) grabbed.strayed = true
+          canvas.style.cursor = 'grabbing'
+          return this.dragTo(at)
+        }
+      }
       const card = this.handAt(at)
       this.hover(card)
       canvas.style.cursor = card || this.targetAt(at) ? 'pointer' : this.view.closeUp ? '' : 'grab'
     })
     canvas.addEventListener('pointerleave', () => this.hover(null))
     canvas.addEventListener('pointerdown', (e) => {
+      // Another finger doesn't disturb the one that is dragging a card.
+      if (grabbed && e.pointerId !== grabbed.id) return
       // The other mouse buttons don't play cards.
       if (e.button !== 0) return void (pressed = null)
       const at = point(e)
-      pressed = this.handAt(at) ?? this.targetAt(at)
+      const card = this.handAt(at)
+      pressed = card ?? this.targetAt(at)
       this.view.controls.enabled = !pressed && !this.view.closeUp
-      this.hover(this.handAt(at))
+      this.hover(card)
+      // A second finger is more likely part of a pinch.
+      if (!card || !e.isPrimary) return
+      grabbed = { id: e.pointerId, at, strayed: false }
+      // Buttons and names in the way of the card would otherwise get the rest of the press.
+      canvas.setPointerCapture(e.pointerId)
     })
     canvas.addEventListener('pointerup', (e) => {
+      if (grabbed && e.pointerId !== grabbed.id) return
+      const strayed = grabbed?.strayed
+      grabbed = null
       // A press on a card switched the controls off, and the wheel needs them.
       this.view.controls.enabled = !this.view.closeUp
       if (e.button !== 0) return
       const at = point(e)
       const card = this.handAt(at)
       const target = card ? null : this.targetAt(at)
-      if (card && card === pressed) this.onHand(card)
-      else if (target && target === pressed) this.onTarget(target)
-      if (e.pointerType !== 'mouse') this.hover(null)
+      const dropped = this.drag !== null && !this.drag.played && this.letGo(at)
+      // A tap that slipped a little is still a tap, but a card that was put back isn't played.
+      if (!dropped && !strayed) {
+        if (card && card === pressed) this.onHand(card)
+        else if (target && target === pressed) this.onTarget(target)
+      }
+      pressed = null
+      canvas.style.cursor = ''
+      this.hover(e.pointerType === 'mouse' ? this.handAt(at) : null)
     })
+    // The phone took the gesture for itself, to zoom or to go back.
+    canvas.addEventListener('pointercancel', (e) => {
+      if (grabbed && e.pointerId !== grabbed.id) return
+      grabbed = pressed = null
+      this.view.controls.enabled = !this.view.closeUp
+      this.hover(null)
+      if (this.drag && !this.drag.played) this.putBack()
+    })
+  }
+
+  // --- Dragging -------------------------------------------------------------------------------
+
+  /** Takes a card out of your hand, to follow the pointer that pressed it at `from`. */
+  private pickUp(card: Card, from: Screen): void {
+    const mesh = this.cards.get(card)
+    // It may have been played for you since the press.
+    if (!mesh?.to.inHand || !this.game?.hand.includes(card)) return
+    const middle = this.view.toScreen(this.inWorld(mesh.to).pos)
+    this.drag = { card, grip: { x: middle.x - from.x, y: middle.y - from.y }, at: middle, over: null, played: false }
+    this.place(false, false, false)
+  }
+
+  private dragTo(at: Screen): void {
+    const drag = this.drag!
+    if (drag.played) return
+    drag.at = { x: at.x + drag.grip.x, y: at.y + drag.grip.y }
+    const over = this.attackUnder(drag, at)
+    if (over !== drag.over) {
+      drag.over = over
+      this.shade()
+    }
+    // It catches up with the pointer once, on its way out of the hand, and stays with it from then on.
+    const card = this.cards.get(drag.card)!
+    card.to = this.layout.draggedSpot(drag.at)
+    card.settled = false
+    this.wake()
+  }
+
+  /** Returns whether the card was dropped on the table, rather than back in your hand. */
+  private letGo(at: Screen): boolean {
+    this.dragTo(at)
+    const drag = this.drag!
+    const { card, over } = drag
+    if (!over && !this.layout.clearOfHand(drag.at.y)) {
+      this.putBack()
+      return false
+    }
+    drag.played = true
+    if (!this.onDrop(card, over)) {
+      if (this.drag === drag) this.putBack()
+    } else if (this.drag === drag) {
+      // The host answers over the network. Going back to the hand meanwhile would look like a refusal.
+      setTimeout(() => this.drag === drag && this.putBack(), ANSWER_WITHIN)
+    }
+    return true
+  }
+
+  private putBack(): void {
+    this.drag = null
+    if (this.game) this.place(false, false, false)
+    this.wake()
+  }
+
+  /** The attack that a dragged card is on, if it beats it. Near enough counts: a finger hides what is below it. */
+  private attackUnder({ card, at }: Drag, pointer: Screen): Card | null {
+    let nearest: Card | null = null
+    let least = Infinity
+    for (const attack of this.options?.defences.get(card) ?? []) {
+      const { mesh } = this.cards.get(attack)!
+      const middle = this.view.toScreen(mesh.position)
+      const away = Math.min(...[at, pointer].map(({ x, y }) => Math.hypot(x - middle.x, y - middle.y)))
+      if (away > 0.65 * CARD_H * mesh.scale.x * this.pixelsPerUnit(mesh) || away >= least) continue
+      nearest = attack
+      least = away
+    }
+    return nearest
   }
 
   /** Uses fixed slots rather than the meshes, so a card lifting under the pointer doesn't flicker. */

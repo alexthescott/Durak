@@ -28,7 +28,7 @@ The host can change the speed from the menu at any time, but the table, the card
 
 **How to play**, on the front page and in the menu, teaches the rules one page at a time while the cards on the table act them out. The last page sums up a whole round, for playing with a pack of your own.
 
-Click a card to play it, and drag the table to look around. If you reload the page, you keep your seat. Under **Your settings** in the menu you can turn on a sound for when it is your turn. Three other settings are on to begin with: you can hear the cards on the table, the game passes for you when you have nothing to add, and it highlights the cards you can play.
+Click a card to play it, or drag it onto the table. To beat one of several attacks, drop the card on the one you mean. Drag the table itself to look around. If you reload the page, you keep your seat. Under **Your settings** in the menu you can turn on a sound for when it is your turn. Three other settings are on to begin with: you can hear the cards on the table, the game passes for you when you have nothing to add, and it highlights the cards you can play.
 
 When you play with other people, the button beside the menu lets you react: laugh, groan, gasp, clap slowly, raise a glass or tell someone to hurry up. It pops up at your seat on everyone's screen.
 

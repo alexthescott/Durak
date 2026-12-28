@@ -554,6 +554,31 @@ function playCard(card: Card): void {
   } else toast(game.taking && options.role === 'defend' ? 'You are already taking the cards' : "You can't play a card yet")
 }
 
+/**
+ * A card was dragged onto the table, `onto` an attack it beats or beside them. With only one way to
+ * play it, that plays it. Otherwise it asks, or says why not, like pressing the card does.
+ */
+function dropCard(card: Card, onto: Card | null): boolean {
+  const now = currentOptions()
+  if (!now || now.game.over) return false
+  const { attacks, defences, bounces } = now.options
+  const targets = defences.get(card) ?? []
+  const seats = bounces.get(card) ?? []
+  const target = onto ?? (targets.length === 1 && seats.length === 0 ? targets[0]! : null)
+  if (attacks.has(card)) playCard(card)
+  else if (target) {
+    selected = card
+    playOnto(target)
+  } else if (targets.length === 0 && seats.length === 1) {
+    selected = card
+    bounceTo(seats[0]!)
+  } else {
+    if (selected !== card) playCard(card)
+    return false
+  }
+  return true
+}
+
 function playOnto(target: Card): void {
   const now = currentOptions()
   if (!selected || !now?.options.defences.get(selected)?.includes(target)) return
@@ -842,6 +867,7 @@ function showLeaving(host: HostRoom): void {
 function playAtTable(): void {
   table.onHand = playCard
   table.onTarget = playOnto
+  table.onDrop = dropCard
   table.onLayout = placeLabels
 }
 
