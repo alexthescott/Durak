@@ -194,8 +194,8 @@ export class TableScene {
 
   private layHome(): void {
     const spread: Card[] = ['Spades12', 'Hearts13', 'Clubs11', 'Diamonds14']
-    const { portrait, width } = this.layout
-    let [side, size] = [0, 1]
+    const { portrait, width, top } = this.layout
+    let [side, size, down] = [0, 1, 0]
     if (!portrait) {
       // In the middle of what the form leaves free, and no wider. The form is measured in the style sheet.
       const free = Math.max(0, width - Math.min(120, Math.max(28, width * 0.07)) - 400)
@@ -203,6 +203,10 @@ export class TableScene {
       const unit = at(1) - at(0)
       side = (width - free / 2 - at(0)) / unit
       size = Math.min(1.3, (free - 30) / unit / SPREAD)
+    } else if (top) {
+      // Only as far down as keeps the top of the cap clear of the clock. Short phones have no room to spare above the form.
+      const at = (z: number) => this.view.toScreen(new Vector3(0, 1, z)).y
+      down = Math.max(0, (top + 16 - at(-5.5)) / (at(-4.5) - at(-5.5)))
     }
     // With next to no room, a plain cloth looks better than cards behind the form.
     const fits = size > 0.5
@@ -210,12 +214,12 @@ export class TableScene {
       if (!fits) return this.drop(card)
       const a = (1.5 - i) * 0.24
       this.put(card, card, {
-        pos: new Vector3(side + (i - 1.5) * 0.73 * size, CARD_T * (i + 1), (portrait ? -2.95 : 0.9) + Math.abs(i - 1.5) * 0.12),
+        pos: new Vector3(side + (i - 1.5) * 0.73 * size, CARD_T * (i + 1), (portrait ? -2.95 + down : 0.9) + Math.abs(i - 1.5) * 0.12),
         quat: spin(FACE_UP, a),
         scale: size,
       })
     })
-    this.cap.position.set(side, 0, portrait ? -4.75 : 0.9 - 2 * size)
+    this.cap.position.set(side, 0, portrait ? -4.75 + down : 0.9 - 2 * size)
     this.cap.rotation.y = 0.4
     this.cap.scale.setScalar(portrait ? 0.85 : size / 1.3)
     this.cap.visible = fits
