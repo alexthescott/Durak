@@ -626,8 +626,8 @@ export class TableScene {
    * otherwise every card in the deck would be painted only for the next one to cover it.
    */
   private placeBodies(): void {
-    const { position: eye } = this.view.camera
-    const lying = [...this.cards.values()].filter(({ held }) => !held).map(({ mesh }) => ({ mesh, away: mesh.position.distanceToSquared(eye) }))
+    const ahead = this.view.camera.getWorldDirection(new Vector3())
+    const lying = [...this.cards.values()].filter(({ held }) => !held).map(({ mesh }) => ({ mesh, away: mesh.position.dot(ahead) }))
     let n = 0
     for (const { mesh } of lying.sort((a, b) => a.away - b.away).slice(0, MAX_CARDS)) this.bodies.setMatrixAt(n++, mesh.matrixWorld)
     this.bodies.count = n

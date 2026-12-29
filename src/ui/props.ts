@@ -579,11 +579,14 @@ export const chips = (stacks: [number, number, number, number][]) =>
     })
     // The print wraps over the edge, so the pale wedges run down the side of the stack.
     const chip = printed(turned([[0, 0], [0.285, 0], [0.3, 0.01], [0.3, 0.056], [0.285, 0.066], [0.2, 0.066], [0.19, 0.06], [0, 0.06]], 40), 0.303)
-    let i = 0
+    let below = 0
     for (const [color, count, x, z] of stacks) {
       grounded(part, 0.32, 0.8, x, z)
-      for (let k = 0; k < count; k++, i++) {
+      // From the top down, or every chip would be painted only for the next one to cover it.
+      for (let k = count - 1; k >= 0; k--) {
+        const i = below + k
         part(chip, clay[color]!, [x + (scatter(i, 81) - 0.5) * 0.035, 0.002 + k * 0.067, z + (scatter(i, 82) - 0.5) * 0.035], [0, scatter(i, 83) * 6, 0])
       }
+      below += count
     }
   })
