@@ -251,6 +251,7 @@ async function measure(root, floors) {
   }).then(({ made, ...rest }) => ((out.expertMoves = made), { each: +rest.each.toFixed(2), longest: Math.round(rest.longest) })))
 
   if (floors) {
+    // The first picture can't come before its shaders are compiled and it is drawn, however quickly everything for it arrives.
     // A frame can't be cheaper than looking up what is on every pixel. Moving something can't be cheaper than doing that
     // once for each pixel that ends up different, at the price it has in a whole frame, where fixed costs are spread the thinnest.
     const bare = (act) => new Function('arg', `return (async ({ theme }) => { const { bench } = window; ${act.look ? 'bench.onlyLookUp();' : ''} ${ready}; ${act.do} })(arg)`)
@@ -261,7 +262,8 @@ async function measure(root, floors) {
       bench.scene.reset(false)
       return { pointing, playing, dealing: bench.countChanged(() => go(2600, dealt)) }` }))
     const least = (what) => Math.round(mean(changed.map((c, i) => (c[what] * frame[i]) / (1280 * 720))))
-    out.floors = { turning: Math.round(mean(frame)), pointing: least('pointing'), playing: least('playing'), dealing: least('dealing') }
+    const first = await times(3, () => bench('', () => window.bench.firstPicture()))
+    out.floors = { table: Math.round(Math.min(...first)), turning: Math.round(mean(frame)), pointing: least('pointing'), playing: least('playing'), dealing: least('dealing') }
     console.log(`  floors           ${JSON.stringify(out.floors)}`)
   }
 

@@ -14,7 +14,7 @@ import { DECKS, DECK_IDS, THEMES, THEME_IDS, asDeck, asTheme } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
 import { wasSeated } from '../net/keys'
 import { loadRelay } from '../net/relay'
-import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, lastRoom, resumeHost } from '../net/session'
+import { everySecond, forgetOldRooms, forgetSeat, hostRoom, joinRoom, lastRoom, prepareRoom, resumeHost } from '../net/session'
 import { CARD_FONT } from './art'
 import { chooser, closeOrphan } from './chooser'
 import { deckPicture } from './decks'
@@ -238,6 +238,8 @@ const door: Door = {
 // --- Rooms --------------------------------------------------------------------------------------
 
 async function enter(open: () => Promise<Room | null>, code = ''): Promise<void> {
+  // The form is going, which says nothing about where the table belongs.
+  fitHome.disconnect()
   render(labels)
   showOpening(code)
   let opened: Room | null
@@ -921,6 +923,7 @@ export async function start(waiting: boolean): Promise<Door | null> {
   // Nobody needs these before the table is there, so they don't compete with it.
   void table.ready().then(() => {
     void loadRelay()
+    if (waiting) prepareRoom()
     if (isOn('sounds') || isOn('nudge')) void loadRecordings()
   })
   everySecond(() => {

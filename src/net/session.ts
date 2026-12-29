@@ -1,6 +1,6 @@
 /** Creates, joins and resumes rooms, remembering who this browser is in each. */
 import { loadIdentity, newCode, newIdentity, roomSecret } from './crypto'
-import type { SavedIdentity } from './crypto'
+import type { RoomSecret, SavedIdentity } from './crypto'
 import { guestKey, hostKey, isApp, tabKey } from './keys'
 import type { Relay } from './relay'
 import { GuestRoom } from './guest'
@@ -99,10 +99,10 @@ export async function lastRoom(): Promise<string> {
   return seats.length > 0 && !held.some((l) => seats.includes(l.name!)) ? code : ''
 }
 
-async function openHost(saved: SavedRoom, relay?: Relay): Promise<HostRoom> {
+async function openHost(saved: SavedRoom, relay?: Relay, key = roomSecret(saved.code)): Promise<HostRoom> {
   const { code } = saved
   sitDown(code, 'host')
-  const [secret, identity] = await Promise.all([roomSecret(code), loadIdentity(saved.identity)])
+  const [secret, identity] = await Promise.all([key, loadIdentity(saved.identity)])
   const host: HostRoom = new HostRoom(saved, secret, identity, relay ?? new MqttRelay(), (room) => {
     write(hostKey(code), room)
     // Someone else hosts now. Coming back later as a guest should still lead to the same seat.
@@ -114,10 +114,23 @@ async function openHost(saved: SavedRoom, relay?: Relay): Promise<HostRoom> {
 /** Everyone this browser has been as a guest in a room: one for each tab. */
 const seatsIn = (code: string): SavedIdentity[] => read<SavedIdentity[]>(guestKey(code)) ?? []
 
-export async function hostRoom(name: string, settings: RoomSettings): Promise<HostRoom> {
+/** A code nobody has used yet, and its key, which is made slow to work out on purpose. */
+let prepared: { code: string; secret: Promise<RoomSecret> } | undefined
+/** Does what takes longest about opening a room before anyone asks for it. */
+export function prepareRoom(): void {
+  if (prepared) return
   const code = newCode()
+  prepared = { code, secret: roomSecret(code) }
+  // If it fails now, it will again when it is needed, and there somebody is told.
+  prepared.secret.catch(() => {})
+}
+
+export async function hostRoom(name: string, settings: RoomSettings): Promise<HostRoom> {
+  prepareRoom()
+  const { code, secret } = prepared!
+  prepared = undefined
   await claim(hostKey(code), false)
-  return openHost(newRoom(code, await newIdentity(), name, settings))
+  return openHost(newRoom(code, await newIdentity(), name, settings), undefined, secret)
 }
 
 /** Reopens a room this browser was hosting, unless another tab still is. */

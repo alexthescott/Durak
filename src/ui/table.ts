@@ -128,6 +128,8 @@ export class TableScene {
   /** There is nothing to draw yet that belongs here: the first table is still on its way, or the one for another part of the game. */
   private waiting = true
   private fetching: Promise<void> | undefined
+  /** The table that is wanted is ready, and is being brought in. */
+  private entering = false
   /** How often the graphics card has been taken away. */
   private losses = 0
   /** A table that somebody is likely to sit down at next. */
@@ -283,7 +285,9 @@ export class TableScene {
     this.waiting = false
     this.setBack(this.deck)
     this.applyLight()
+    this.entering = true
     this.resize()
+    this.entering = false
     // The front page needs none of the others.
     if (this.view.closeUp) this.showroom.putAway(this.furniture.children)
   }
@@ -309,7 +313,7 @@ export class TableScene {
     if (key === this.furnishedFor) return
     // Turning a phone can't wait. Anything else can, with nothing changing until then.
     const turned = !this.waiting && this.furnishedFor === [this.shown, !portrait, closeUp].join()
-    if (!turned && !this.showroom.has(look)) {
+    if (!turned && !this.entering) {
       this.waiting = true
       void this.fetchTable()
       return

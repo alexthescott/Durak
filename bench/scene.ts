@@ -91,6 +91,23 @@ const bench = {
     ctx.drawImage(document.querySelector('canvas')!, 0, 0, width, height)
     return small.toDataURL('image/webp', 0.82)
   },
+  /** Milliseconds that compiling and drawing the front page takes, and nothing else, with all that it needs in memory already. */
+  async firstPicture(): Promise<number> {
+    this.scene = new TableScene(document.querySelector('canvas')!, true)
+    const { picture } = this.scene as unknown as { picture: { addReflections(): Promise<void>; load(): Promise<boolean>; paintInTurns(...args: unknown[]): Promise<boolean> } }
+    picture.load = async () => (await picture.addReflections(), true)
+    const { paintInTurns } = picture
+    let took = 0
+    picture.paintInTurns = async (...args) => {
+      const start = performance.now()
+      const done = await paintInTurns.apply(picture, args)
+      took = performance.now() - start
+      return done
+    }
+    this.scene.showHome()
+    await this.scene.ready()
+    return took
+  },
   /** People gathering around a table, with the host about to look at the others. */
   async gather(theme: ThemeId): Promise<void> {
     this.scene = new TableScene(document.querySelector('canvas')!)

@@ -28,6 +28,23 @@ export class ReusableBloom extends UnrealBloomPass {
   changed: Box2 | null = null
   private quad = new FullScreenQuad()
 
+  constructor(...args: ConstructorParameters<typeof UnrealBloomPass>) {
+    super(...args)
+    // The blurs differ only in how far they reach. As a number instead of a part of the shader, that takes compiling one, not five.
+    const [from, to] = ['i < KERNEL_PAIRS', 'i < pairs']
+    const most = Math.max(...this.separableBlurMaterials.map(({ defines }) => defines.KERNEL_PAIRS as number))
+    const padded = (list: number[]) => [...list, ...Array<number>(most - list.length).fill(0)]
+    for (const blur of this.separableBlurMaterials) {
+      if (!blur.fragmentShader.includes(from)) throw new Error('UnrealBloomPass has changed')
+      const { gaussianOffsets, gaussianWeights } = blur.uniforms
+      blur.uniforms.pairs = { value: blur.defines.KERNEL_PAIRS as number }
+      gaussianOffsets!.value = padded(gaussianOffsets!.value as number[])
+      gaussianWeights!.value = padded(gaussianWeights!.value as number[])
+      blur.defines.KERNEL_PAIRS = most
+      blur.fragmentShader = `uniform int pairs;\n${blur.fragmentShader.replace(from, to)}`
+    }
+  }
+
   get glow(): Texture {
     return this.renderTargetsHorizontal[0]!.texture
   }
