@@ -10,11 +10,13 @@ const PREFS = {
   autopass: 'durak:autopass',
   /** Make the cards that can be played stand out from the rest of the hand. */
   highlight: 'durak:highlight',
+  /** Single letters press the buttons of the game. */
+  letters: 'durak:letters',
 } as const
 export type Pref = keyof typeof PREFS
 
 /** What is on until the player says otherwise. */
-const ON_AT_FIRST: readonly Pref[] = ['sounds', 'autopass', 'highlight']
+const ON_AT_FIRST: readonly Pref[] = ['sounds', 'autopass', 'highlight', 'letters']
 
 export const isOn = (pref: Pref): boolean => {
   const chosen = localStorage.getItem(PREFS[pref])

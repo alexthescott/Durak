@@ -42,6 +42,7 @@ jobs:
           - test:messy
           - test:sizes
           - test:app
+          - test:keys
           - bench:check -- classic phone
           - bench:check -- bar picnic
           - bench:check -- dining mansion

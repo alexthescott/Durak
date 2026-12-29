@@ -82,6 +82,8 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3
 export class TableScene {
   onHand: (card: Card) => void = () => {}
   onTarget: (card: Card) => void = () => {}
+  /** The pointer is over a card in your hand. */
+  onPoint: () => void = () => {}
   /** A card from your hand was dropped on the table, maybe on an attack it beats. Returns whether that played it. */
   onDrop: (card: Card, onto: Card | null) => boolean = () => false
   /** Fires when what is on the table changed, so labels need rebuilding. */
@@ -155,6 +157,9 @@ export class TableScene {
   /** Whether the player wants to see which cards can be played. */
   private highlight = true
   private hovered: Card | null = null
+  private hoveredBy: 'pointer' | 'keys' = 'pointer'
+  /** The attack that the keyboard is about to beat. Null marks none of them, and undefined all that can be beaten. */
+  private aimed: Card | null | undefined
   private handSlots: HandSlot[] = []
   private drag: Drag | null = null
 
@@ -448,11 +453,26 @@ export class TableScene {
     this.wake()
   }
 
-  /** Lifts a card as if pointed at. Used by keyboard focus. */
-  hover(card: Card | null): void {
+  /** The card that is lifted, by whichever of the pointer and the keyboard was used last. */
+  get lifted(): Card | null {
+    return this.hovered
+  }
+
+  /** Lifts a card that is pointed at or has keyboard focus. Neither of the two puts down what the other lifted. */
+  hover(card: Card | null, by: 'pointer' | 'keys' = 'pointer'): void {
+    if (!card && this.hoveredBy !== by) return
+    this.hoveredBy = by
     if (card === this.hovered) return
     this.hovered = card
     if (this.game) this.place(false, false, false)
+    this.wake()
+  }
+
+  /** Marks only the attack that the keyboard has reached, out of those the chosen card can beat. */
+  aim(target?: Card | null): void {
+    if (target === this.aimed) return
+    this.aimed = target
+    if (this.game) this.shade()
     this.wake()
   }
 
@@ -844,9 +864,10 @@ export class TableScene {
     // Pointing at a card would otherwise still give away whether it can be played.
     const pointed = this.drag?.card ?? this.selected ?? (this.highlight ? this.hovered : null)
     const beaten = (pointed && options.defences.get(pointed)) ?? []
-    // Over one of them, only that one is marked: it is what letting go would beat.
+    // Over one of them, only that one is marked: it is what letting go would beat. The same goes for the keyboard.
     const { drag } = this
-    const targets = drag && (drag.over || !this.highlight) ? beaten.filter((c) => c === drag.over) : beaten
+    const only = drag ? (drag.over || !this.highlight ? drag.over : undefined) : this.selected ? this.aimed : undefined
+    const targets = only === undefined ? beaten : beaten.filter((c) => c === only)
     targets.forEach((target, i) => {
       if (!this.outlines[i]) {
         const material = new MeshBasicMaterial({ toneMapped: false })
@@ -896,10 +917,10 @@ export class TableScene {
         }
       }
       const card = this.handAt(at)
-      this.hover(card)
+      this.point(card)
       canvas.style.cursor = card || this.targetAt(at) ? 'pointer' : this.view.closeUp ? '' : 'grab'
     })
-    canvas.addEventListener('pointerleave', () => this.hover(null))
+    canvas.addEventListener('pointerleave', () => this.point(null))
     canvas.addEventListener('pointerdown', (e) => {
       // Another finger doesn't disturb the one that is dragging a card.
       if (grabbed && e.pointerId !== grabbed.id) return
@@ -909,7 +930,7 @@ export class TableScene {
       const card = this.handAt(at)
       pressed = card ?? this.targetAt(at)
       this.view.controls.enabled = !pressed && !this.view.closeUp
-      this.hover(card)
+      this.point(card)
       // A second finger is more likely part of a pinch.
       if (!card || !e.isPrimary) return
       grabbed = { id: e.pointerId, at, strayed: false }
@@ -934,16 +955,21 @@ export class TableScene {
       }
       pressed = null
       canvas.style.cursor = ''
-      this.hover(e.pointerType === 'mouse' ? this.handAt(at) : null)
+      this.point(e.pointerType === 'mouse' ? this.handAt(at) : null)
     })
     // The phone took the gesture for itself, to zoom or to go back.
     canvas.addEventListener('pointercancel', (e) => {
       if (grabbed && e.pointerId !== grabbed.id) return
       grabbed = pressed = null
       this.view.controls.enabled = !this.view.closeUp
-      this.hover(null)
+      this.point(null)
       if (this.drag && !this.drag.played) this.putBack()
     })
+  }
+
+  private point(card: Card | null): void {
+    if (card) this.onPoint()
+    this.hover(card)
   }
 
   // --- Dragging -------------------------------------------------------------------------------

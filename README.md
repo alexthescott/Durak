@@ -37,6 +37,16 @@ At the end the fool's cap lands on whoever lost, with a few words about the game
 
 The game works on phones, upright or on their side. You can also play all of it with a keyboard or a screen reader.
 
+| Key | |
+| --- | --- |
+| **←** **→** | Pick a card, or one of the ways to play it |
+| **Space** or **Enter** | Play it, or press the button you are on |
+| **↑** **↓** | Go to the buttons above your hand, and back |
+| **Esc** | Choose another card |
+| **T** **D** **S** **B** | Take, done adding, swap the 2 of trumps, bounce the card you picked |
+
+The buttons show their letters once you use the keyboard. **Your settings** in the menu can switch the letters off.
+
 The game runs in the host's browser, so the host needs to keep their tab open. If they reload or lose their connection, the game picks up where it was once they are back. A host who has to go can hand the room to a guest with **Leave the room** in the menu, and the game, the seats and the invite link stay the same.
 
 If a guest drops out, or keeps the game waiting for half a minute, the host can let the computer play for them. It plays at the Hard level until the guest is back or takes over again.

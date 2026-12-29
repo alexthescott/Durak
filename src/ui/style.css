@@ -70,6 +70,7 @@ button.quiet { background: none; border-color: transparent; color: var(--soft); 
 button.quiet:hover { color: #fff; }
 button.power { border-color: var(--accent); color: var(--accent); }
 button.danger { color: var(--red); }
+kbd { display: inline-block; min-width: 1.5em; margin-left: 9px; border: 1.5px solid; border-radius: 4px; font: inherit; font-size: 0.75em; line-height: 1.4; text-align: center; opacity: 0.75; }
 :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 /* A dialog's title only has focus so that nothing else does. */
 h2:focus-visible { outline: none; }

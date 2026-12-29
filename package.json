@@ -14,6 +14,7 @@
     "test:messy": "node e2e/messy.mjs",
     "test:sizes": "node e2e/sizes.mjs",
     "test:app": "node e2e/app.mjs",
+    "test:keys": "node e2e/keys.mjs",
     "bench": "node bench/run.mjs",
     "bench:floor": "node bench/floor.mjs",
     "bench:switch": "node bench/switch.mjs",

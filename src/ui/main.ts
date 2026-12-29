@@ -24,6 +24,8 @@ import { h, render } from './dom'
 import { HOME, codeInUrl, openHome, savedName, showOpening, toast, whenHomeOpens } from './home'
 import type { Door } from './home'
 import { factsFor } from './facts'
+import { BOUNCE, LETTERS, keepPlace, letterOf, step } from './keyboard'
+import type { Rows } from './keyboard'
 import { deckTag, followView, gameRole, seatTag, showLabels } from './labels'
 import type { Screen } from './layout'
 import { Lesson } from './lesson'
@@ -56,6 +58,10 @@ let wasMyMove = false
 let wasTaking = false
 /** The reactions to choose from are showing. */
 let reacting = false
+/** The card where the keyboard is in your hand, or was last. */
+let place: Card | undefined
+/** The player has used the keyboard, so the buttons say which letters press them. */
+let keyed = false
 /** Everyone who has been in the room, for talking about them once they have left. */
 const names = new Map<string, string>()
 /** The lesson on how to play, while it is open. It has the table to itself, even during a game. */
@@ -251,6 +257,7 @@ async function enter(open: () => Promise<Room | null>, code = ''): Promise<void>
   }
   if (!opened) return showHome()
   selected = null
+  place = undefined
   wasMyMove = reacting = false
   names.clear()
   catchUp(opened.view?.game)
@@ -595,9 +602,16 @@ function showGame(game: GameView): void {
   }
   if (game.over) speak(resultTitle(game), ...storyLines(game, me, nameOf), ...facts(game).map(({ who, text }) => `${who} ${text}`))
   else speak(...lastPlays, statusLine(game, me, options, selected, nameOf))
+  place = keepPlace(place, lastGame?.hand ?? [], game.hand)
   lastGame = game
 
+  // Drawing the screen again moves the focus, and the place in the hand with it.
+  const at = keyFocus()
+  const back = place
   render(ui, topBar(), connectionNotice(), game.over ? result(game) : controls(game, options, myMove), handKeys(game, options))
+  // Once a button has done its work, the keyboard goes back to where it was in the hand.
+  if (at && back && !document.getElementById(at)) focusOn(`card-${back}`)
+  followFocus()
 }
 
 /** Whole seconds left to add cards to a table being taken. */
@@ -648,24 +662,28 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
   // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
   const ways = (selected && options.bounces.get(selected)) || []
   const canSwap = options.canSwap && ways.length === 0
+  const letters = isOn('letters')
+  const cap = (letter: string) => keyed && letters && h('kbd', { 'aria-hidden': 'true' }, letter)
+  const shortcut = (letter: string) => ({ 'aria-keyshortcuts': letters && letter })
   const section = h('section', { class: 'controls' },
     h('p', { class: myMove ? 'status mine' : 'status' },
       game.taking && h('span', { id: 'clock', 'aria-hidden': 'true' }, takeSeconds()),
       statusLine(game, room!.me, options, selected, nameOf)),
     ...ways.map((id) =>
-      h('button', { id: `bounce-${id}`, class: 'primary', onclick: () => bounceTo(id) }, `Bounce to ${nameOf(id)}`)),
+      h('button', { id: `bounce-${id}`, class: 'primary', ...shortcut(BOUNCE), onclick: () => bounceTo(id) }, `Bounce to ${nameOf(id)}`, cap(BOUNCE))),
     options.canTake && ways.length === 0 &&
-      h('button', { id: 'take', class: options.defences.size + options.bounces.size === 0 ? 'primary' : '', onclick: () => room!.act({ type: 'take', bout }) },
-        `Take ${cardCount(game.table.length + game.table.length - unbeaten(game.table).length)}`),
+      h('button', { id: 'take', class: options.defences.size + options.bounces.size === 0 ? 'primary' : '', ...shortcut(LETTERS.take), onclick: () => room!.act({ type: 'take', bout }) },
+        `Take ${cardCount(game.table.length + game.table.length - unbeaten(game.table).length)}`, cap(LETTERS.take)),
     options.canDone &&
       h('button', {
         id: 'done',
         class: options.attacks.size === 0 ? 'primary' : '',
+        ...shortcut(LETTERS.done),
         onclick: () => room!.act({ type: 'done', bout, ranks: tableRanks(game.table).size, defender: game.defender }),
-      }, 'Done adding'),
+      }, 'Done adding', cap(LETTERS.done)),
     canSwap &&
-      h('button', { id: 'swap', class: 'power', onclick: swapTrump, 'aria-label': `Swap your 2 for the ${cardName(game.trumpCard)}` },
-        `Swap 2 for ${rankShort(rankOf(game.trumpCard))}`),
+      h('button', { id: 'swap', class: 'power', ...shortcut(LETTERS.swap), onclick: swapTrump, 'aria-label': `Swap your 2 for the ${cardName(game.trumpCard)}` },
+        `Swap 2 for ${rankShort(rankOf(game.trumpCard))}`, cap(LETTERS.swap)),
   )
   // The section keeps its size whatever the letters do, so this doesn't set itself off.
   fitText.observe(section)
@@ -675,22 +693,108 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
 /** The table and hand again as text and real buttons, for keyboards and screen readers. The 3D cards are aria-hidden. */
 function handKeys(game: GameView, options: Options): HTMLElement {
   const targets = (selected && options.defences.get(selected)) || []
-  const key = (card: Card, id: string, label: string, act: () => void, lift: boolean) =>
-    h('button', {
-      id, onclick: act, onfocus: () => lift && table.hover(card), onblur: () => lift && table.hover(null),
-    }, label)
   const lines = tableLines(game)
   return h('div', { class: 'keys' },
     lines.length > 0 && h('ul', { 'aria-label': 'On the table' }, ...lines.map((line) => h('li', {}, line))),
     h('div', { role: 'group', 'aria-label': 'Your hand' },
-      ...targets.map((c) => key(c, `target-${c}`, `Beat the ${cardName(c)}`, () => playOnto(c), false)),
+      ...targets.map((c) => h('button', { id: `target-${c}`, onclick: () => playOnto(c) }, `Beat the ${cardName(c)}`)),
       ...game.hand.map((c) => {
         const playable = isOn('highlight') && (options.attacks.has(c) || options.defences.has(c) || options.bounces.has(c))
-        return key(c, `card-${c}`, `${cardName(c)}${playable ? ', playable' : ''}`, () => playCard(c), true)
+        const press = () => {
+          playCard(c)
+          // There is more than one way to play it, so go on to those.
+          if (selected === c && keyFocus() === `card-${c}`) focusOn(rows().ways[0])
+        }
+        return h('button', { id: `card-${c}`, onclick: press }, `${cardName(c)}${playable ? ', playable' : ''}`)
       }),
     ),
   )
 }
+
+// --- Keyboard -----------------------------------------------------------------------------------
+
+/** Everything the arrow keys can reach, as it is on screen now. */
+function rows(): Rows {
+  const ids = (selector: string) => [...ui.querySelectorAll(selector)].map((el) => el.id)
+  return {
+    buttons: ids(Object.keys(LETTERS).map((id) => `.controls #${id}`).join()),
+    ways: ids('.keys [id^=target-], .controls [id^=bounce-]'),
+    hand: ids('.keys [id^=card-]'),
+  }
+}
+
+const focusOn = (id: string | null | undefined): void => void (id && document.getElementById(id)?.focus())
+
+/** The card or button of the game that the keyboard is on. A button that was clicked has focus too, but doesn't count. */
+function keyFocus(): string | null {
+  const el = document.activeElement
+  return el?.closest('.keys') || (el?.closest('.controls') && el.matches(':focus-visible')) ? el.id : null
+}
+
+/** Shows on the table where the keyboard is. The buttons for the cards themselves can't be seen. */
+function followFocus(): void {
+  if (lesson) return
+  const at = keyFocus()
+  const card = at?.startsWith('card-') ? at.slice('card-'.length) as Card : null
+  if (card) place = card
+  table.hover(card, 'keys')
+  // On a button for bouncing, no attack is about to be beaten.
+  table.aim(at?.startsWith('target-') ? at.slice('target-'.length) as Card : at?.startsWith('bounce-') ? null : undefined)
+}
+
+/** Bounces the card that is chosen or lifted. With two neighbours to choose from, it goes to one and then the other. */
+function bounceKey(options: Options): void {
+  const card = selected ?? table.lifted
+  const seats = card && options.bounces.get(card)
+  if (!seats) return
+  const next = seats[(seats.findIndex((id) => keyFocus() === `bounce-${id}`) + 1) % seats.length]!
+  selected = card
+  if (seats.length === 1) return bounceTo(next)
+  update()
+  focusOn(`bounce-${next}`)
+}
+
+/** Whoever reaches for the keyboard is told once what it does. */
+function explainKeys(): void {
+  if (localStorage.getItem('durak:keys')) return
+  localStorage.setItem('durak:keys', 'seen')
+  toast('← → pick a card, Space plays it, ↑ goes to the buttons')
+}
+
+function onKey(e: KeyboardEvent): void {
+  const now = currentOptions()
+  if (!now || now.game.over || lesson || document.querySelector('dialog[open]')) return
+  if (e.altKey || e.ctrlKey || e.metaKey || ['Alt', 'Control', 'Meta', 'Shift', 'Escape'].includes(e.key)) return
+  explainKeys()
+  if (!keyed) {
+    keyed = true
+    update()
+  }
+  // The card that the pointer lifted counts as the one the keyboard is on, unless it is on something else.
+  const at = keyFocus() ?? (table.lifted && `card-${table.lifted}`)
+  if (e.key === 'Enter' || e.key === ' ') {
+    // Holding Enter presses again and again, and by then the next card is where the last one was.
+    if (e.repeat && e.key === 'Enter') return e.preventDefault()
+    if (e.repeat || !at || document.activeElement !== document.body) return
+    e.preventDefault()
+    focusOn(at)
+    return document.getElementById(at)?.click()
+  }
+  const { options, game } = now
+  const letter = e.repeat || !isOn('letters') ? '' : letterOf(e)
+  if (letter === BOUNCE) return bounceKey(options)
+  for (const [id, its] of Object.entries(LETTERS)) if (letter === its) return document.getElementById(id)?.click()
+
+  const canPlay = (c: Card) => options.attacks.has(c) || options.defences.has(c) || options.bounces.has(c)
+  // Starting at a card that can be played would give it away to someone who doesn't want to be told.
+  const fresh = isOn('highlight') ? game.hand.filter(canPlay) : []
+  const to = step(e.key, at, rows(), place && `card-${place}`, (fresh.length > 0 ? fresh : game.hand).map((c) => `card-${c}`))
+  if (!to) return
+  e.preventDefault()
+  focusOn(to)
+}
+
+// --- After the game -----------------------------------------------------------------------------
 
 function resultTitle(game: GameView): string {
   const { durak } = game.over!
@@ -785,7 +889,9 @@ function showMenu(): void {
       toggle('sounds', 'Sounds of the table'),
       toggle('nudge', 'vibrate' in navigator && canShare() ? 'Sound and buzz when it is your turn' : 'Play a sound when it is your turn'),
       toggle('autopass', 'Pass when you have nothing to add'),
-      toggle('highlight', 'Highlight the cards you can play')),
+      toggle('highlight', 'Highlight the cards you can play'),
+      // Phones have no use for it.
+      matchMedia('(any-pointer: fine)').matches && toggle('letters', 'Letter keys, such as T to take and D when done')),
     h('div', { class: 'row' },
       h('button', { onclick: () => void invite(room!.code) }, inviteLabel()),
       h('button', { id: 'rules', onclick: () => { dialog.close(); showLesson() } }, 'How to play'),
@@ -818,6 +924,8 @@ function showLeaving(host: HostRoom): void {
 function playAtTable(): void {
   table.onHand = playCard
   table.onTarget = playOnto
+  // Or Space would play another card than the one that is lifted.
+  table.onPoint = () => { if (keyFocus()?.startsWith('card-')) (document.activeElement as HTMLElement).blur() }
   table.onDrop = dropCard
   table.onLayout = placeLabels
 }
@@ -898,6 +1006,9 @@ export async function start(waiting: boolean): Promise<Door | null> {
       update()
     }
   })
+  addEventListener('keydown', onKey)
+  addEventListener('focusin', followFocus)
+  addEventListener('focusout', (e) => e.relatedTarget || followFocus())
   // Pressing anywhere else puts the reactions away.
   addEventListener('pointerdown', (e) => {
     if (!reacting || (e.target as Element).closest?.('#tray, #react')) return
