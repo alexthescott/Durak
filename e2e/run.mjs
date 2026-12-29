@@ -177,6 +177,8 @@ try {
     await page.mouse.up()
   }
   const waiting = everyone.find((p) => p !== opener)
+  // The page works before the table is there, but nobody can drag a card they can't see.
+  for (const p of [waiting, opener]) await p.waitForFunction(() => document.querySelector('#table').style.visibility === '')
   await drag(waiting, [280, 170])
   await waiting.waitForSelector('#toast.show')
   await drag(opener, [280, 170], [280, 350])

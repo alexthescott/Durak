@@ -3,10 +3,10 @@
  * node bench/fronts.mjs <folder of the older build> [front...]
  *
  * docs/performance.md has the rubric, and says what each front is. As in run.mjs, times without a graphics card
- * only mean something next to those of another build. Takes about ten minutes.
+ * only mean something next to those of another build. Takes about twenty minutes, most of it for the older build.
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { build, createServer, preview } from 'vite'
 import { chromium } from 'playwright'
@@ -61,7 +61,8 @@ function watch() {
   look()
 }
 
-async function measure(root) {
+/** `floors` says whether to work out as well what drawing can't cost less than. */
+async function measure(root, floors) {
   const BROKER = port++
   const browser = await chromium.launch({ ...(existsSync(system) && { executablePath: system }), args: ARGS })
   const out = {}
@@ -249,6 +250,21 @@ async function measure(root) {
     return { each: spent / moves, longest, made: JSON.stringify(made) }
   }).then(({ made, ...rest }) => ((out.expertMoves = made), { each: +rest.each.toFixed(2), longest: Math.round(rest.longest) })))
 
+  if (floors) {
+    // A frame can't be cheaper than looking up what is on every pixel. Moving something can't be cheaper than doing that
+    // once for each pixel that ends up different, at the price it has in a whole frame, where fixed costs are spread the thinnest.
+    const bare = (act) => new Function('arg', `return (async ({ theme }) => { const { bench } = window; ${act.look ? 'bench.onlyLookUp();' : ''} ${ready}; ${act.do} })(arg)`)
+    const frame = await everywhere(bare({ look: true, do: 'const t = bench.time(false, 2500).sort((a, b) => a - b); return t[t.length >> 1]' }))
+    const changed = await everywhere(bare({ do: `${states}
+      const pointing = bench.countChanged(() => bench.hover()); bench.scene.hover(null); bench.play(400)
+      const playing = bench.countChanged(() => bench.playCard())
+      bench.scene.reset(false)
+      return { pointing, playing, dealing: bench.countChanged(() => go(2600, dealt)) }` }))
+    const least = (what) => Math.round(mean(changed.map((c, i) => (c[what] * frame[i]) / (1280 * 720))))
+    out.floors = { turning: Math.round(mean(frame)), pointing: least('pointing'), playing: least('playing'), dealing: least('dealing') }
+    console.log(`  floors           ${JSON.stringify(out.floors)}`)
+  }
+
   await server.close()
   await browser.close()
   return out
@@ -284,7 +300,7 @@ async function playGame(browser, url, broker) {
     const { metrics } = await session.send('Performance.getMetrics')
     const of = (name) => metrics.find((m) => m.name === name).value * 1000
     const rev = await host.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('durak:host:')))).value.rev)
-    return { rev, script: of('ScriptDuration') + of('LayoutDuration') + of('RecalcStyleDuration'), bytes }
+    return { rev, script: of('ScriptDuration'), bytes }
   }
   const before = await now()
   // Whoever can does something, the same way in both builds.
@@ -307,8 +323,24 @@ async function playGame(browser, url, broker) {
 const results = { before: null, after: null }
 for (const [when, root] of [['before', resolve(older)], ['after', resolve('.')]]) {
   console.log(when)
-  results[when] = await measure(root)
+  results[when] = await measure(root, when === 'after')
 }
 writeFileSync(process.env.OUT ?? 'node_modules/.fronts/results.json', JSON.stringify(results, null, 2))
-void readFileSync
+
+const NAMES = {
+  form: 'Form', formSlow: 'Form on a slow phone', table: 'Table behind the form', freeze: 'Longest freeze', hosting: 'Hosting',
+  painting: 'Painting', picking: "Picking a table that isn't ready", allTables: 'Getting all tables ready',
+  turning: 'Looking around', pointing: 'Pointing at a card', playing: 'Playing a card', dealing: 'Dealing', cap: "The fool's cap",
+  expert: 'The Expert', page: 'The page', data: 'Data',
+}
+const { before, after } = results
+const value = (r, front) => (front === 'expert' ? r[front]?.each : r[front])
+const scores = Object.keys(NAMES).filter((front) => value(after, front) !== undefined).map((front) => {
+  const [was, is, floor] = [value(before, front), value(after, front), after.floors?.[front]]
+  const score = Math.min(1, Math.max(was / is / 5, floor ? floor / is : 0))
+  console.log(`${NAMES[front].padEnd(34)} ${String(was).padStart(8)} ${String(is).padStart(8)} ${(was / is).toFixed(1).padStart(6)}x ${String(floor ?? '').padStart(7)} ${(score * 100).toFixed(0).padStart(4)}%`)
+  return score
+})
+console.log(`${scores.length} of ${Object.keys(NAMES).length} fronts: ${(mean(scores) * 100).toFixed(1)}%`)
+if (after.expertMoves) console.log(`The Expert ${before.expertMoves === after.expertMoves ? 'makes the same moves' : 'MAKES OTHER MOVES'}`)
 process.exit()

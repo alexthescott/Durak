@@ -18,6 +18,7 @@
     "bench:floor": "node bench/floor.mjs",
     "bench:switch": "node bench/switch.mjs",
     "bench:check": "node bench/check.mjs",
+    "bench:fronts": "node bench/fronts.mjs",
     "previews": "node bench/previews.mjs",
     "invites": "node bench/invites.mjs",
     "icons": "node bench/icons.mjs",

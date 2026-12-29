@@ -43,6 +43,8 @@ const middle = async (locator) => {
   const { x, y, width, height } = await locator.boundingBox()
   return [x + width / 2, y + height / 2]
 }
+/** The page works before the table is there, but nobody can press a card they can't see. */
+const drawn = (page) => page.waitForFunction(() => document.querySelector('#table').style.visibility === '')
 const people = (page) => page.locator('.lobby .people li').count()
 const seated = (page, n) => page.waitForFunction((want) => document.querySelectorAll('.lobby .people li').length === want, n)
 
@@ -105,6 +107,7 @@ try {
   for (const p of [alex, sam]) await p.waitForSelector('.keys button:nth-of-type(6)', { state: 'attached' })
   const opener = (await alex.locator('.keys button', { hasText: 'playable' }).count()) === 6 ? alex : sam
   const cards = () => opener.locator('.keys button[id^=card]').count()
+  await drawn(opener)
   await opener.mouse.click(280, 350, { button: 'right' })
   await opener.waitForTimeout(500)
   assert.equal(await cards(), 6, 'a right click played a card')
@@ -113,6 +116,7 @@ try {
   for (const [width, height] of [[390, 844], [844, 390], [320, 568], [844, 390]]) await opener.setViewportSize({ width, height })
   // The one opponent sits in the middle, so their name says when the table has caught up. That can take a while.
   await opener.waitForFunction(() => document.querySelector('.seat').style.transform.startsWith('translate(422px'))
+  await drawn(opener)
   await opener.mouse.click(422, 350)
   await opener.waitForFunction(() => document.querySelectorAll('.keys button[id^=card]').length === 5)
   const tag = () => opener.locator('.seat').first().evaluate((el) => el.style.transform)

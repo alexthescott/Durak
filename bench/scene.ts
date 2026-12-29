@@ -3,7 +3,7 @@
  * Exposes `window.bench`; see run.mjs.
  */
 import '@fontsource-variable/podkova'
-import { Mesh, MeshBasicMaterial, WebGLRenderer } from 'three'
+import { Mesh, MeshBasicMaterial, ShaderLib, WebGLRenderer } from 'three'
 import type { Color, Scene } from 'three'
 import type { Card } from '../src/engine/cards'
 import type { GameView } from '../src/engine/view'
@@ -247,6 +247,33 @@ const bench = {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, out)
     return out
+  },
+  /**
+   * From here on, everything is drawn without working out any light. All that is left is what the same picture can't do without:
+   * looking up, once for each pixel, the pictures on a surface, whether it is in the shadow, and what it reflects.
+   */
+  onlyLookUp(): void {
+    const { physical } = ShaderLib
+    const start = physical!.fragmentShader.indexOf('#include <lights_physical_fragment>')
+    if (start < 0) throw new Error('three.js has changed')
+    physical!.fragmentShader = `${physical!.fragmentShader.slice(0, start)}
+      #include <lights_physical_fragment>
+      vec3 found = vec3(material.diffuseColor * 0.0);
+      vec3 totalDiffuse = vec3(0.0), totalSpecular = vec3(0.0);
+      #if NUM_SPOT_LIGHT_SHADOWS > 0 && defined(USE_SHADOWMAP)
+        vec4 at = vSpotLightCoord[0];
+        found += texture(spotShadowMap[0], at.xyz / at.w);
+      #endif
+      #ifdef USE_ENVMAP
+        found += textureLod(envMap, normal, ENVMAP_MAX_LOD).rgb + textureLod(envMap, reflect(normal, normal), roughnessFactor).rgb;
+        #ifdef USE_CLEARCOAT
+          found += textureLod(envMap, clearcoatNormal, clearcoatRoughness).rgb;
+        #endif
+      #endif
+      found.rg += textureLod(dfgLUT, vec2(roughnessFactor, normal.z), 0.0).rg;
+      vec3 outgoingLight = found * diffuseColor.rgb + totalEmissiveRadiance;
+      #include <opaque_fragment>
+    }`
   },
   /** Milliseconds for a whole frame with every surface in one plain colour: no light, no shadows, no texture. */
   timeFlat(budget: number): number[] {
