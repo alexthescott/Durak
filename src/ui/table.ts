@@ -240,9 +240,6 @@ export class TableScene {
         const { look } = this
         const key = [...look, this.losses].join()
         const wanted = () => [...this.look, this.losses].join() === key
-        void this.showroom.build(look)
-        // The cards and the cap look the same at every table, but the first time they have to be made ready as well.
-        if (this.furnishedFor === '' && !(await this.picture.load([this.bodies, this.cap, ...this.samples()], wanted))) continue
         if (!(await this.showroom.fetch(look, wanted))) continue
         this.enter()
         if (await this.unveil(wanted)) break
@@ -271,11 +268,6 @@ export class TableScene {
     if (done) this.onView()
     else this.pictureStale = this.shadowsStale = this.glowStale = true
     return done
-  }
-
-  /** Cards to have the graphics card try out. */
-  private samples(): Mesh[] {
-    return [new Mesh(this.frontGeometry, frontMaterial('Spades12', this.back))]
   }
 
   /** The table that is wanted is ready. */

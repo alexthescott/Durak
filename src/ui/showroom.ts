@@ -43,11 +43,6 @@ export class Showroom {
     return this.table(look)()
   }
 
-  /** Has a table built without waiting for it. */
-  async build(look: Look): Promise<void> {
-    for (const step of this.table(look).ahead()) await (step ?? pause(0))
-  }
-
   /** Gets a table ready that somebody is waiting for. Returns whether it got there before `wanted` said no. */
   async fetch(look: Look, wanted: () => boolean): Promise<boolean> {
     if (this.has(look)) return true
@@ -56,7 +51,8 @@ export class Showroom {
       await (step ?? pause(0))
       if (!wanted()) return false
     }
-    if (!(await this.picture.load(build().objects, wanted))) return false
+    await this.picture.rush(build().objects)
+    if (!wanted()) return false
     this.loaded.add(look.join())
     return true
   }

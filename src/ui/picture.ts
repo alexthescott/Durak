@@ -317,6 +317,22 @@ export class Picture {
   }
 
   /**
+   * Gets everything compiled and sent that it takes to draw `objects`, all in one go, because somebody is waiting for them.
+   * What graphics cards put off until something is really drawn is left for `paintInTurns`.
+   */
+  async rush(objects: readonly Object3D[]): Promise<void> {
+    await this.open()
+    const { renderer } = this
+    renderer.setRenderTarget(this.aside)
+    for (const object of objects) if (!object.parent) renderer.compile(object, this.camera, this.scene)
+    // Whatever is there already, like the cards. None of the furniture is, until the first table comes in.
+    renderer.compile(this.scene, this.camera)
+    renderer.setRenderTarget(null)
+    for (const texture of texturesOf(objects)) renderer.initTexture(texture)
+    await this.finished()
+  }
+
+  /**
    * Has the graphics card do all it must before it can draw `objects`, so that nothing has to wait when they are
    * drawn. Whatever takes long is done one thing at a time, and waited for in between. `wanted` says whether to go on.
    */
