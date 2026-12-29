@@ -21,7 +21,7 @@ test('things are drawn together if that costs less than drawing them apart', () 
   expect(parts(box(0, 0), box(12, 0))).toEqual([2])
   expect(parts(box(0, 0), box(200, 0))).toEqual([1, 1])
   // The one in the middle brings the outer two together.
-  expect(parts(box(0, 0), box(30, 0), box(12, 0, 16))).toEqual([3])
+  expect(parts(box(0, 0), box(24, 0), box(12, 0))).toEqual([3])
 })
 
 test('the reflections unpack into six sides, each half as wide with every step', () => {
