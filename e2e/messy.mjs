@@ -40,8 +40,12 @@ async function join(page, code, name) {
   await page.click('text=Join the game')
 }
 const middle = async (locator) => {
-  const { x, y, width, height } = await locator.boundingBox()
-  return [x + width / 2, y + height / 2]
+  // Every update of the lobby replaces its buttons, and one that was replaced between finding and measuring it is nowhere.
+  for (let i = 0; i < 20; i++) {
+    const box = await locator.boundingBox()
+    if (box) return [box.x + box.width / 2, box.y + box.height / 2]
+  }
+  throw new Error(`${locator} is not on the screen`)
 }
 /** The page works before the table is there, but nobody can press a card they can't see. */
 const drawn = (page) => page.waitForFunction(() => document.querySelector('#table').style.visibility === '')
