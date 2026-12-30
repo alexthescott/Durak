@@ -112,9 +112,9 @@ Handing the room over sends the whole game, every hand included, to the next hos
 
 ## Rendering
 
-The front page comes first and by itself, in 4 kB of script. Three.js, the table and the network load behind it, and the table appears once it is complete.
+The front page comes first and by itself, in 6 kB of script. The table behind it is a picture, taken beforehand by `npm run front` for ten shapes of screen, and `backdrop.ts` lays it exactly where the table would be. Three.js, the first real table and the network load meanwhile. On screens that no picture fits, the table is drawn, as it is with `?live` in the address.
 
-Three.js draws the table with physically based materials, one lamp with soft shadows, and bloom on desktop. Almost all of the cost is shading pixels, so the game draws nothing while nothing visibly changes, and only the outlines of a card and its shadow while a card moves. `npm run bench:check` confirms that partial redraws give the same picture as redrawing everything, and `npm run bench:floor` works out the least that drawing could cost without changing the picture.
+Three.js draws the table with physically based materials, one lamp with soft shadows, and bloom on desktop. Almost all of the cost is shading pixels, so the game draws nothing while nothing visibly changes, and only the outlines of a card and its shadow while a card moves, without the part of the shadow that stays dark. `npm run bench:check` confirms that partial redraws give the same picture as redrawing everything, and `npm run bench:floor` works out the least that drawing could cost without changing the picture.
 
 A table is slow to make the first time: its textures are painted and its shaders compiled. The painting happens in a worker, and the graphics card is given one thing at a time, so the page never waits for either. If a table isn't ready when it is picked, the one before it stays until then. While people gather in a room, the game makes all five in the browser's spare time and keeps them, so switching takes a single frame. Once a game starts, the four not in use are cleared from the graphics card. `npm run bench:switch` times it.
 
@@ -127,7 +127,7 @@ A table is slow to make the first time: its textures are painted and its shaders
 | `src/engine` | Rules, per-player views and the computer players. `moves.ts` is how Hard plays, `bot.ts` makes the lower levels slip up, and `expert.ts` looks ahead, using the quicker copy of the rules in `mind.ts`. Doesn't use the network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. `pack.ts` makes messages small. |
 | `src/ui` | The Three.js table and the interface. `front.ts` is where it all begins, with the front page in `home.ts`, and `main.ts` is the rest. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards, and `showroom.ts` keeps the tables ready. `paint.ts` paints them, usually in the worker that `easel.ts` talks to. `sound.ts` decides what is heard and when. Every sound is a recording, which `recordings.ts` plays a little differently each time. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
-| `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the tables and for links, packs the reflections, and draws the icons. |
+| `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the front page, of the tables and for links, packs the reflections, and draws the icons. |
 | `test`, `e2e` | Unit tests, and browser tests of a full game, a careless player, every screen at many sizes, and playing from the home screen. |
 
 ## Development
@@ -146,6 +146,7 @@ npm run bench:switch # times switching between tables
 npm run bench:check # partial redraws match full ones, and the picture survives losing the graphics card and switching tables;
                     # add for example `-- mansion` or `-- switching` to check only that part
 npm run bench:fronts # grades this build against an older one, for example `-- ../older`; see docs/performance.md
+npm run front       # takes the pictures of the table behind the front page again, after a change to anything on it
 npm run previews    # takes the pictures of the tables that the host chooses from again
 npm run invites     # takes the pictures that chat apps show with a link again
 npm run icons       # draws the icons for home screens again, from bench/icon.svg

@@ -47,6 +47,79 @@ Committed before the work it grades, like the first one. The fronts, the score o
 - **A picture counts as drawn once it is on the screen**, whether it is drawn on the canvas or loaded from a file.
 - **Front page.** If it is a picture made beforehand, it has to look like the one that would have been drawn: the same cards, cap, light and cloth, no further than 4 CSS pixels from where they would have been.
 
+## Results of the second round
+
+From 30 December 2026, against the same old build (`b95ea3d`). On a desktop, the build from before this round got 78% by the stricter rules.
+
+**Grades: 81% on a desktop and 79% on a phone.** Both are short of 95%, and [what is left](#why-95-is-out-of-reach) can't make up for it. All conditions are met: not one of 33.6 million colour values in the pictures of the tables differs from the build before this round.
+
+### Desktop
+
+| Front | Before | After | Faster | Floor | Score | At best |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Form | 2,137 ms | 36 ms | 59.4× |  | 100% |  |
+| Form on a slow phone | 4,922 ms | 434 ms | 11.3× |  | 100% |  |
+| Table behind the form | 2,140 ms | 48 ms | 44.6× |  | 100% |  |
+| Longest freeze | 1,754 ms | 50 ms | 35.1× |  | 100% |  |
+| Hosting | 1,306 ms | 61 ms | 21.4× |  | 100% |  |
+| Painting | 1,425 ms | 249 ms | 5.7× |  | 100% |  |
+| Picking a table that isn't ready | 1,212 ms | 44 ms | 27.5× |  | 100% |  |
+| Getting all tables ready | 26,820 ms | 4,687 ms | 5.7× |  | 100% |  |
+| Looking around | 319 ms | 271 ms | 1.2× | 211 ms | 78% | 100% |
+| Pointing at a card | 92 ms | 76 ms | 1.2× | 21 ms | 28% | 62% |
+| Playing a card | 1,201 ms | 891 ms | 1.3× | 393 ms | 44% | 68% |
+| Dealing | 9,240 ms | 4,750 ms | 1.9× | 1,316 ms | 39% | 86% |
+| The fool's cap | 50,328 ms | 3,888 ms | 12.9× |  | 100% |  |
+| The Expert | 23.23 ms | 0.95 ms | 24.5× |  | 100% |  |
+| The page | 3.1 ms | 3.47 ms | 0.9× |  | 18% | 42% |
+| Data | 2,765 bytes | 580 bytes | 4.8× |  | 95% |  |
+
+### Phone
+
+| Front | Before | After | Faster | Floor | Score | At best |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Form | 2,093 ms | 36 ms | 58.1× |  | 100% |  |
+| Form on a slow phone | 4,803 ms | 447 ms | 10.7× |  | 100% |  |
+| Table behind the form | 2,099 ms | 124 ms | 16.9× |  | 100% |  |
+| Longest freeze | 1,701 ms | 60 ms | 28.4× |  | 100% |  |
+| Hosting | 1,189 ms | 43 ms | 27.7× |  | 100% |  |
+| Painting | 1,405 ms | 258 ms | 5.4× |  | 100% |  |
+| Picking a table that isn't ready | 681 ms | 136 ms | 5.0× |  | 100% |  |
+| Getting all tables ready | 7,819 ms | 2,747 ms | 2.8× |  | 57% |  |
+| Looking around | 340 ms | 254 ms | 1.3× | 185 ms | 73% | 100% |
+| Pointing at a card | 317 ms | 150 ms | 2.1× | 22 ms | 42% | 100% |
+| Playing a card | 1,701 ms | 1,194 ms | 1.4× | 418 ms | 35% | 73% |
+| Dealing | 13,405 ms | 6,940 ms | 1.9× | 1,340 ms | 39% | 100% |
+| The fool's cap | 42,226 ms | 2,058 ms | 20.5× |  | 100% |  |
+| The Expert | 23.23 ms | 0.95 ms | 24.5× |  | 100% |  |
+| The page | 3.11 ms | 3.33 ms | 0.9× |  | 19% | 41% |
+| Data | 2,882 bytes | 514 bytes | 5.6× |  | 100% |  |
+
+### Why 95% is out of reach
+
+At 95%, all fronts together may lose 0.8 of a front. "At best" is what a front would get if there was nothing left to improve, and it is measured, not guessed:
+
+- **The page**: the same game, with the host's table never drawn at all. The rest is the rules, the computer players, encryption, and the buttons and names around the table. That alone takes 1.46 ms, and 5 times faster would be 0.62 ms.
+- **Looking around, pointing, playing, dealing**: every pixel that ends up different is drawn exactly once, and for nothing but the price of looking up the textures, shadows and reflections on it. No light is worked out, and nothing is ever drawn that something else covers. To that comes what each frame costs with nothing in it: clearing, smoothing edges, and showing what changed.
+
+With all of that, the grade would be **91.2% on a desktop and 94.7% on a phone**, with full marks for every other front. The page alone loses 0.6 of the 0.8. On a phone the limit is so close to 95% that measuring again could put it on the other side, but getting there would take a renderer without any waste at all, and shaders for the other tables that compile 1.8 times faster.
+
+What would get past this changes what players see: fewer pixels or frames while cards move, or simpler light. It is also a limit without a graphics card. With one, drawing is far cheaper. This hasn't been measured on one.
+
+`npm run bench:fronts` prints these limits next to the grade. "With free light" is a stricter one: today's frames, with only the light left out.
+
+### What was tried and left out
+
+- **Remembering the table with and without lamplight**, so that only shadows have to be looked up where a card moves. Dealing took 4% less time on a desktop and 19% less on a phone. But at the edges of the table and its rim, hundreds of pixels came out wrong, by up to 49 out of 255. With only the flat part of the table remembered they were right, but then a phone gained 11% on dealing, less than half a point of the grade, for two more pictures the size of the screen in memory.
+- **Drawing bare table straight to the canvas**, without the buffer that smooths edges. A third of the price, but only a small part of what changes is bare table, so in the end it took as long as before.
+- **Leaving out shadows behind the cards in your hand**: no difference.
+
+### What it cost
+
+- The pictures of the front page add 3.7 MB to the site. Each visitor loads one, of 42 to 746 kB.
+- Someone on a desktop who hosts a game after a few seconds waits about 0.35 s longer for the first table (on a phone less than 0.1 s), because nothing has been drawn before that any more. The lobby itself is there as soon as before.
+- After a change to the cards, the cap, the cloth or the light, `npm run front` has to take the pictures again.
+
 ## Results of the first round
 
 From 28 December 2026, against the build before this work (`b95ea3d`). The older build was measured about an hour before the newer one, on the same computer. Runs differ by up to a fifth, and the one before this came to 80.5%.
