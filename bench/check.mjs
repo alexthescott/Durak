@@ -42,7 +42,8 @@ await Promise.all(runs.map(async ([, theme, phone]) => {
   await page.close()
 }))
 await Promise.all([false, true].filter((phone) => chosen.includes(phone ? 'switching-phone' : 'switching')).map(async (phone) => {
-  const page = await browser.newPage({ viewport: { width: 640, height: 360 }, isMobile: phone, hasTouch: phone })
+  // As on many laptops, a pixel of the page isn't a whole number of pixels on the screen.
+  const page = await browser.newPage({ viewport: { width: 640, height: 375 }, deviceScaleFactor: 1.25, isMobile: phone, hasTouch: phone })
   page.on('pageerror', (e) => (console.error(e.message), (failed = true)))
   await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)
   await page.waitForSelector('body[ready]')

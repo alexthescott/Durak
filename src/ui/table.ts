@@ -5,6 +5,7 @@ import type { Card } from '../engine/cards'
 import type { GameView, Options } from '../engine/view'
 import { THEME_IDS } from '../themes'
 import type { DeckId, ThemeId } from '../themes'
+import { spreadBeside } from './backdrop'
 import { FOV, TableCamera } from './camera'
 import { DESIGNS, backTexture, faceTexture } from './decks'
 import type { BackId } from './decks'
@@ -14,8 +15,8 @@ import { FACE_UP, Layout, MAX_FAN, spin } from './layout'
 import type { HandSlot, Screen, Spot } from './layout'
 import { backMaterial, frontMaterial } from './materials'
 import { CARD_H, CARD_T, CARD_W, cardBodyGeometry, cardFrontGeometry, foolsCap, outlineGeometry } from './models'
-import { patchAround } from './patches'
-import type { Patch } from './patches'
+import { patchAround, sharedBy } from './patches'
+import type { Outline, Patch } from './patches'
 import { Picture } from './picture'
 import { SETTINGS } from './settings'
 import type { Setting } from './settings'
@@ -74,8 +75,8 @@ const RIM = 0.35
 const HORN_UP = 1.5
 const HORN_BACK = 0.75
 
-/** Width of the four cards on the front page, in table units, before scaling. */
-const SPREAD = 3.7
+const cornersIn = ({ min, max }: Box3): Vector3[] =>
+  [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new Vector3(x, y, z))))
 const cornersOf = (card: Mesh): Vector3[] => CORNERS.map((c) => c.clone().applyMatrix4(card.matrixWorld))
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
@@ -93,6 +94,8 @@ export class TableScene {
   /** Where the title of the front page begins, in pixels from the top. On upright screens it is below the cap and the cards. */
   titleTop: () => number = () => Infinity
 
+  /** Where the cards on the front page lie if the form is beside them. */
+  private spread = spreadBeside
   private picture: Picture
   private scene = new Scene()
   private layout = new Layout(FOV)
@@ -129,6 +132,10 @@ export class TableScene {
   private furnishedFor = ''
   /** There is nothing to draw yet that belongs here: the first table is still on its way, or the one for another part of the game. */
   private waiting = true
+  /** A picture of the front page takes the place of the canvas. */
+  private resting = false
+  /** Whatever it takes to draw cards is on the graphics card, or on its way there. */
+  private cardsReady = false
   private fetching: Promise<void> | undefined
   /** The table that is wanted is ready, and is being brought in. */
   private entering = false
@@ -147,6 +154,8 @@ export class TableScene {
   private capCorners: Vector3[]
   private capDrop: { start: number } | null = null
   private frame = 0
+  /** The cards that move in this frame, and what has them redrawn. */
+  private moving = new Map<CardMesh, () => void>()
   private viewTurned = false
   private reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -163,10 +172,9 @@ export class TableScene {
   private handSlots: HandSlot[] = []
   private drag: Drag | null = null
 
-  /** `closeUp` says whether it begins with the front page. */
-  constructor(private canvas: HTMLCanvasElement, closeUp = false) {
-    const { min, max } = new Box3().setFromObject(this.cap)
-    this.capCorners = [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new Vector3(x, y, z))))
+  /** `closeUp` says whether it begins with the front page, and `pictured` whether there is a picture of that, so that it needn't be drawn. */
+  constructor(private canvas: HTMLCanvasElement, closeUp = false, private pictured: () => boolean = () => false) {
+    this.capCorners = cornersIn(new Box3().setFromObject(this.cap))
     this.cap.visible = false
     this.bodies.frustumCulled = false
     this.bodies.castShadow = this.bodies.receiveShadow = true
@@ -223,7 +231,8 @@ export class TableScene {
     this.theme = theme
     // The cards change together with the table.
     if (theme === this.shown || this.waiting) this.setBack(this.deck)
-    if (!other) return
+    // Nobody sees it before they leave the front page.
+    if (!other || this.resting) return
     if (this.showroom.has(this.look)) this.enter()
     else void this.fetchTable()
   }
@@ -241,7 +250,7 @@ export class TableScene {
   /** Gets the table that is wanted without holding up the page, and then brings it in. */
   private fetchTable(): Promise<void> {
     return (this.fetching ??= (async () => {
-      for (;;) {
+      while (!this.resting) {
         const { look } = this
         const key = [...look, this.losses].join()
         const wanted = () => [...this.look, this.losses].join() === key
@@ -305,11 +314,18 @@ export class TableScene {
   private furnish(): void {
     const { portrait } = this.layout
     const { closeUp } = this.view
+    const rested = this.resting
+    this.resting = closeUp && this.pictured()
+    if (this.resting) {
+      this.canvas.style.visibility = 'hidden'
+      this.waiting = false
+      return
+    }
     const look: Look = [this.shown, portrait, closeUp]
     const key = look.join()
-    if (key === this.furnishedFor) return
+    if (key === this.furnishedFor && !(rested && this.shown !== this.theme)) return
     // Turning a phone can't wait. Anything else can, with nothing changing until then.
-    const turned = !this.waiting && this.furnishedFor === [this.shown, !portrait, closeUp].join()
+    const turned = !this.waiting && !rested && this.furnishedFor === [this.shown, !portrait, closeUp].join()
     if (!turned && !this.entering) {
       this.waiting = true
       void this.fetchTable()
@@ -331,7 +347,16 @@ export class TableScene {
       if (this.layout.bare || document.hidden || this.waiting) return []
       if (this.view.closeUp) return this.likely ? [[this.likely, portrait, false]] : []
       return this.game && !this.game.over ? [] : THEME_IDS.map((theme) => [theme, portrait, false] as const)
-    })
+    }).then(() => this.prepareCards())
+  }
+
+  /** Behind a picture of the front page nothing has been drawn yet, and the next table needs more than its furniture. */
+  private async prepareCards(): Promise<void> {
+    // After that table and not beside it, so that neither has to wait for what the other one has compiled.
+    if (!this.resting || !this.likely || this.cardsReady || !this.showroom.has([this.likely, this.layout.portrait, false])) return
+    this.cardsReady = true
+    const [card] = this.cards.values()
+    await this.picture.load([this.bodies, this.cap, ...(card ? [card.mesh] : [])], () => this.resting)
   }
 
   /** Says which table comes after the front page, if it isn't left for a room of someone else. */
@@ -356,21 +381,18 @@ export class TableScene {
   /** Lays the front page again, after its form has moved. */
   fitHome(): void {
     if (!this.view.closeUp) return
+    // On short phones, how much of the picture there is room for depends on the form.
+    this.furnish()
     this.layHome()
     this.redraw()
   }
 
   private layHome(): void {
     const spread: Card[] = ['Spades12', 'Hearts13', 'Clubs11', 'Diamonds14']
-    const { portrait, width, top } = this.layout
+    const { portrait, width, height, top } = this.layout
     let [side, size, down] = [0, 1, 0]
     if (!portrait) {
-      // In the middle of what the form leaves free, and no wider. The form is measured in the style sheet.
-      const free = Math.max(0, width - Math.min(120, Math.max(28, width * 0.07)) - 400)
-      const at = (x: number) => this.view.toScreen(new Vector3(x, 0, 0.9)).x
-      const unit = at(1) - at(0)
-      side = (width - free / 2 - at(0)) / unit
-      size = Math.min(1.3, (free - 30) / unit / SPREAD)
+      ;({ side, size } = this.spread(width, height))
     } else if (top) {
       // Only as far down as keeps the top of the cap clear of the clock. Short phones have no room to spare above the form.
       const at = (z: number) => this.view.toScreen(new Vector3(0, 1, z)).y
@@ -670,19 +692,48 @@ export class TableScene {
   }
 
   /** Has the next frame redraw what lies between `corners`, and maybe its shadow. The two are separate because a card in flight can be a long way from its shadow. */
-  private touchUpAt(corners: Vector3[], shadow: boolean, card?: CardMesh): void {
+  private touchUpAt(corners: Vector3[], shadow: boolean, card?: CardMesh, same: Outline | null = null): void {
     if (shadow && !this.shadowsStale) this.shadowsMoved.push(this.picture.underLamp(corners))
     // Everything will be redrawn anyway.
     if (this.pictureStale) return
     this.changed.push(this.patchOf(corners, 3))
     if (!shadow) return
-    // Follow the lamplight past the corners, from the tallest thing below them down to the cloth.
-    const floor = this.fall(corners, 0)
-    const top = this.heightUnder(floor, new Box3().setFromPoints([...floor, ...corners]), card)
-    this.changed.push(this.patchOf([...floor, ...this.fall(corners, top)], 2 + this.lights.softEdge * this.pixelsPerUnit(corners[0]!)))
+    const { floor, top } = this.shadowOf(corners, card)
+    const patch: Patch = this.patchOf([...floor, ...this.fall(corners, top)], this.softEdgeAt(corners))
+    if (same) patch.same = same
+    this.changed.push(patch)
   }
 
-  /** How high the things reach that a shadow might fall on, between `card` and where its light ends up on the table. */
+  /** Follows the lamplight past the corners, from the tallest thing below them down to the cloth. */
+  private shadowOf(corners: Vector3[], card?: CardMesh): { floor: Vector3[]; top: number } {
+    const floor = this.fall(corners, 0)
+    return { floor, top: this.heightUnder(floor, new Box3().setFromPoints([...floor, ...corners]), card) }
+  }
+
+  private softEdgeAt([corner]: Vector3[]): number {
+    return 2 + this.lights.softEdge * this.pixelsPerUnit(corner!)
+  }
+
+  /**
+   * The part of the screen that a card on its way from `before` keeps in the dark. From one frame to the next, that is most
+   * of its shadow, and there is no need to draw any of it again.
+   */
+  private stillShaded(before: Vector3[], card: CardMesh): Outline | null {
+    const shapes: Vector2[][] = []
+    for (const corners of [before, card.corners]) {
+      const { floor, top } = this.shadowOf(corners, card)
+      // Something might reach as high as the card itself, and then not all of it is in the shadow.
+      if (corners.some(({ y }) => y <= top)) return null
+      // What lies in the shadow at both heights does at any height in between as well.
+      shapes.push(this.flat(floor), this.flat(this.fall(corners, top)))
+    }
+    return sharedBy(shapes, Math.max(this.softEdgeAt(before), this.softEdgeAt(card.corners)))
+  }
+
+  /**
+   * How high the things reach that a shadow might fall on, between `card` and where its light ends up on the table.
+   * Cards that move as well are redrawn anyway, with whatever falls on them.
+   */
   private heightUnder(floor: Vector3[], shadow: Box3, card?: CardMesh): number {
     let top = floor.every(({ x, z }) => this.flatAt(x, z)) ? LOW : RIM
     const reach = (box: Box3) => {
@@ -691,7 +742,7 @@ export class TableScene {
     }
     this.standing.forEach(reach)
     if (card && this.cap.visible) reach(new Box3().setFromPoints(this.capNow()))
-    for (const other of this.cards.values()) if (other !== card && !other.held && other.box.max.y > top) reach(other.box)
+    for (const other of this.cards.values()) if (other !== card && !other.held && !this.moving.has(other) && other.box.max.y > top) reach(other.box)
     return top
   }
 
@@ -1083,7 +1134,7 @@ export class TableScene {
    */
   private draw(): void {
     this.frame = 0
-    if (document.hidden || this.waiting) return
+    if (document.hidden || this.waiting || this.resting) return
     const now = performance.now()
 
     let [animating, capMoved] = [false, false]
@@ -1118,12 +1169,17 @@ export class TableScene {
       const { corners: from, held: wasHeld } = card
       if (t >= 1) this.pose(card, 1)
       else if (!this.advance(card, t)) continue
-      this.touchUpAt(from, !wasHeld, card)
-      this.touchUp(card)
-      if (t < 1) continue
-      card.settled = true
-      if (card.leaving) this.drop(key)
+      this.moving.set(card, () => {
+        const same = wasHeld || card.held || this.pictureStale ? null : this.stillShaded(from, card)
+        this.touchUpAt(from, !wasHeld, card, same)
+        this.touchUpAt(card.corners, !card.held, card, same)
+        if (t < 1) return
+        card.settled = true
+        if (card.leaving) this.drop(key)
+      })
     }
+    for (const touch of this.moving.values()) touch()
+    this.moving.clear()
     if (active.length > 0 || viewMoved) this.placeBodies()
 
     const held = [...this.cards.values()].filter((card) => card.held)
@@ -1160,6 +1216,7 @@ export class TableScene {
     if (patches) this.glowMissed.union(new Box2().setFromPoints(patches.flat()).expandByScalar(1))
     const glow = !this.glows ? 'none' : this.glowStale ? 'fresh' : glowMoved ? this.glowMissed : 'same'
     if (!this.picture.paint(patches, { shadows, glow })) return
+    this.canvas.style.visibility = ''
     this.shadowsStale = this.pictureStale = false
     this.shadowsMoved = []
     if (glow !== 'same') this.noteGlow(glow === 'none' ? glow : 'fresh')
@@ -1176,6 +1233,7 @@ export class TableScene {
   /** Phones take the graphics card away from pages in the background. Everything on it is gone. */
   private restore(): void {
     this.losses++
+    this.cardsReady = false
     this.picture.restore()
     this.showroom.putAway([])
     this.furnishedFor = ''

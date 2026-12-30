@@ -1,8 +1,8 @@
 /** Turns the scene into pixels, and as few of them as possible. */
 import {
-  ACESFilmicToneMapping, Box2, HalfFloatType, Light, Mesh, MeshDepthMaterial, PCFShadowMap, PlaneGeometry, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
+  ACESFilmicToneMapping, BackSide, Box2, DoubleSide, HalfFloatType, InstancedMesh, Light, Mesh, MeshDepthMaterial, PCFShadowMap, PlaneGeometry, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
-import type { Color, Material, Matrix4, Object3D, PerspectiveCamera, Scene, SpotLight } from 'three'
+import type { Color, Material, Matrix4, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene, SpotLight } from 'three'
 import { GlowingOutput, ReusableBloom } from './bloom'
 import { Mask, boxAround, grouped } from './patches'
 import type { Patch } from './patches'
@@ -69,6 +69,8 @@ export class Picture {
   private glowOpened: Promise<void> | undefined
   /** The parts of the shadow map to draw next. */
   private shadowParts: (Box2 | 'all')[] = []
+  /** What the shaders for shadows are compiled for: anything that isn't the canvas. */
+  private elsewhere = new WebGLRenderTarget(1, 1)
   /** Whether anything has ever been drawn into the shadow map. */
   private shadowed = false
   /** Where whatever can't move is on the screen, for as long as the view doesn't change. Null reaches behind the viewer. */
@@ -206,6 +208,9 @@ export class Picture {
     if (parts?.length === 0 && (patches!.length > 0 || !buffer)) return false
     this.shadowParts = shadows === 'none' ? [] : shadows === 'all' ? ['all'] : grouped(shadows, (box) => box, SHADOWS_APART).map(({ box }) => box)
 
+    // From here on they belong to a picture. Getting another table ready must leave them alone, even between two strips of this one.
+    if (shadows === 'all') this.shadowed = true
+
     // The glow reaches further than whatever it comes from, so then all of it is shown, once everything is drawn.
     const together = freshGlow !== null || glow === 'fresh'
     const show = (part: Box2 | null) => {
@@ -286,7 +291,8 @@ export class Picture {
     let done = false
     try {
       for (let i = 0; i < STRIPS; i++) {
-        const [top, bottom] = [i, i + 1].map((n) => Math.round((n / STRIPS) * height)) as [number, number]
+        // They overlap. Unless a pixel of the page is a whole number of pixels on the screen, they would leave gaps if they only met.
+        const [top, bottom] = [Math.max(0, Math.round((i / STRIPS) * height) - 1), Math.round(((i + 1) / STRIPS) * height)]
         const strip = [[0, top], [width, top], [width, bottom], [0, bottom]].map(([x, y]) => new Vector2(x, y))
         this.paint([strip], { shadows: i === 0 ? 'all' : 'none', glow: 'none' }, true)
         await this.finished()
@@ -327,6 +333,7 @@ export class Picture {
     for (const object of objects) if (!object.parent) renderer.compile(object, this.camera, this.scene)
     // Whatever is there already, like the cards. None of the furniture is, until the first table comes in.
     renderer.compile(this.scene, this.camera)
+    this.compileShadows([...objects, this.scene])
     renderer.setRenderTarget(null)
     for (const texture of texturesOf(objects)) renderer.initTexture(texture)
     await this.finished()
@@ -347,6 +354,7 @@ export class Picture {
       // What is compiled depends on where it will be drawn.
       renderer.setRenderTarget(this.aside)
       renderer.compile(object, this.camera, this.scene)
+      this.compileShadows([object])
       renderer.setRenderTarget(null)
       const textures = [...texturesOf([object])].filter((t) => !(renderer.properties.get(t) as { __webglInit?: true }).__webglInit)
       for (const texture of textures) renderer.initTexture(texture)
@@ -368,6 +376,25 @@ export class Picture {
     return true
   }
 
+  /** What draws shadows is compiled apart. three.js would only begin with that once it draws the first one, with the page waiting for it. */
+  private compileShadows(objects: readonly Object3D[]): void {
+    const casters = meshesIn(objects).filter((mesh) => mesh.castShadow)
+    const { renderer, scene } = this
+    const { fog } = scene
+    renderer.setRenderTarget(this.elsewhere)
+    // The way three.js goes about it: without fog, and from behind.
+    scene.fog = null
+    // One for things that come in numbers, and one for all others.
+    for (const mesh of [casters.find((m) => m instanceof InstancedMesh), casters.find((m) => !(m instanceof InstancedMesh))]) {
+      if (!mesh) continue
+      const material = mesh.material as MeshStandardMaterial
+      mesh.material = Object.assign(DEPTH, { map: material.map, side: material.side === DoubleSide ? DoubleSide : BackSide })
+      renderer.compile(mesh, this.camera, scene)
+      mesh.material = material
+    }
+    scene.fog = fog
+  }
+
   /** Waits for the graphics card to do all it was given, without holding up the page. */
   private async finished(): Promise<void> {
     const gl = this.renderer.getContext() as WebGL2RenderingContext
@@ -375,6 +402,9 @@ export class Picture {
     gl.flush()
     while (fence && !gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) await pause(1)
     gl.deleteSync(fence)
+    // Linking goes on beside everything else, and doesn't count as work. Asking for a result before it is there would hold up the page.
+    const linked = () => (this.renderer.info.programs as unknown as { isReady(): boolean }[]).every((program) => program.isReady())
+    while (!gl.isContextLost() && !linked()) await pause(1)
   }
 
   /** Has the graphics card do everything for `objects` except change a pixel: the mask is closed. */

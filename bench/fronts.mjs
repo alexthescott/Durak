@@ -3,7 +3,7 @@
  * node bench/fronts.mjs <folder of the older build> [front...]
  *
  * SCREENS=desktop or SCREENS=phone measures only one of the two. BEFORE=<file> takes the times of the older build from
- * the results of an earlier run on the same computer, which OUT=<file> says where to put.
+ * the results of an earlier run on the same computer, which OUT=<file> says where to put. Whatever is missing there is measured.
  *
  * docs/performance.md has the rubric, and says what each front is. As in run.mjs, times without a graphics card
  * only mean something next to those of another build. Takes about forty minutes, most of it for the older build.
@@ -29,12 +29,16 @@ const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1]
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
 let port = 9700 + Math.floor(Math.random() * 200)
 
-/** Runs in the page before anything else. Notes when things were drawn on the canvas, and when the page was held up. */
+/** Runs in the page before anything else. Notes when things were drawn on the canvas or a picture came on the screen, and when the page was held up. */
 function watch() {
   const seen = (window.seen = { long: [], drawn: 0, form: 0, lobby: 0, clicked: 0 })
   new PerformanceObserver((list) => {
     for (const { startTime, duration } of list.getEntries()) seen.long.push([startTime, duration])
   }).observe({ type: 'longtask', buffered: true })
+  // Says when a picture that was loaded from a file is really on the screen.
+  new PerformanceObserver((list) => {
+    for (const { renderTime, loadTime } of list.getEntries()) seen.drawn = Math.max(seen.drawn, renderTime || loadTime)
+  }).observe({ type: 'element', buffered: true })
   const GL = WebGL2RenderingContext.prototype
   const { bindFramebuffer } = GL
   const off = new WeakMap()
@@ -55,7 +59,8 @@ function watch() {
         seen.fence = false
         const check = () => {
           if (this.getSyncParameter(fence, this.SYNC_STATUS) !== this.SIGNALED) return setTimeout(check, 2)
-          seen.drawn = performance.now()
+          // While the canvas is hidden, nobody sees what a phone does to it to get another table ready.
+          if (this.canvas.style?.visibility !== 'hidden') seen.drawn = Math.max(seen.drawn, performance.now())
         }
         check()
       })
@@ -70,14 +75,15 @@ function watch() {
 }
 
 /** `floors` says whether to work out as well what drawing can't cost less than. */
-async function measure(root, screen, floors) {
+async function measure(root, screen, floors, out) {
   const size = SCREENS[screen]
   const BROKER = port++
   const browser = await chromium.launch({ ...(existsSync(system) && { executablePath: system }), args: ARGS })
-  const out = {}
   const front = async (name, how) => {
     if (only.length > 0 && !only.includes(name)) return
+    if (out[name] !== undefined) return
     out[name] = await how()
+    save()
     console.log(`  ${name.padEnd(16)} ${JSON.stringify(out[name])}`)
   }
 
@@ -124,7 +130,8 @@ async function measure(root, screen, floors) {
     return page.evaluate(() => window.seen.form)
   }, true)))))
   await front('table', async () => Math.round(median((await visited()).map((v) => Math.max(v.drawn, ...v.long.map(([start, took]) => start + took))))))
-  await front('freeze', async () => Math.round(median((await visited()).map((v) => Math.max(...v.long.map(([, took]) => took))))))
+  // Browsers only say so if it is longer than 50 ms.
+  await front('freeze', async () => Math.round(median((await visited()).map((v) => Math.max(50, ...v.long.map(([, took]) => took))))))
   await front('hosting', async () => Math.round(median(await times(5, () => visit(async (page) => {
     await opened(page)
     await page.fill('#name', 'Ann')
@@ -144,6 +151,8 @@ async function measure(root, screen, floors) {
   const played = async () => (game ??= await playGame(browser, url, broker, size))
   await front('page', async () => +(await played()).script.toFixed(2))
   await front('data', async () => Math.round((await played()).bytes))
+  // The least it could take, if everything that is drawn on the table cost the page nothing.
+  if (floors) await front('pageUndrawn', async () => +(await playGame(browser, url, broker, size, true)).script.toFixed(2))
   await new Promise((r) => site.httpServer.close(r))
   await broker.stop()
 
@@ -214,13 +223,14 @@ async function measure(root, screen, floors) {
   })))
 
   const ready = `await bench.start(theme); bench.frame(true); await new Promise((r) => setTimeout(r, 900)); bench.halt()`
+  const pointing = `
+    const all = []
+    for (let i = 0; i < 5; i++) { bench.scene.hover(null); bench.play(400); all.push(bench.hover().cost) }
+    return all.sort((a, b) => a - b)[2]`
   const drawing = (act) => new Function('arg', `return (async ({ theme }) => { const { bench } = window; ${ready}; ${act} })(arg)`)
   const total = (all) => Math.round(mean(all))
   await front('turning', async () => total(await everywhere(drawing('const t = bench.time(false, 2500).sort((a, b) => a - b); return t[t.length >> 1]'))))
-  await front('pointing', async () => total(await everywhere(drawing(`
-    const all = []
-    for (let i = 0; i < 5; i++) { bench.scene.hover(null); bench.play(400); all.push(bench.hover().cost) }
-    return all.sort((a, b) => a - b)[2]`))))
+  await front('pointing', async () => total(await everywhere(drawing(pointing))))
   await front('playing', async () => total(await everywhere(drawing('bench.play(300); return bench.playCard().cost'))))
   const states = `
     const { optionsFor } = await import('/src/engine/view.ts')
@@ -259,8 +269,7 @@ async function measure(root, screen, floors) {
     return { each: spent / moves, longest, made: JSON.stringify(made) }
   }).then(({ made, ...rest }) => ((out.expertMoves = made), { each: +rest.each.toFixed(2), longest: Math.round(rest.longest) })))
 
-  if (floors) {
-    // The first picture can't come before its shaders are compiled and it is drawn, however quickly everything for it arrives.
+  if (floors && ['turning', 'pointing', 'playing', 'dealing'].some((f) => only.length === 0 || only.includes(f))) {
     // A frame can't be cheaper than looking up what is on every pixel. Moving something can't be cheaper than doing that
     // once for each pixel that ends up different, at the price it has in a whole frame, where fixed costs are spread the thinnest.
     const bare = (act) => new Function('arg', `return (async ({ theme }) => { const { bench } = window; ${act.look ? 'bench.onlyLookUp();' : ''} ${ready}; ${act.do} })(arg)`)
@@ -271,21 +280,32 @@ async function measure(root, screen, floors) {
       bench.scene.reset(false)
       return { pointing, playing, dealing: bench.countChanged(() => go(2600, dealt)), all: bench.pixels().length / 4 }` }))
     const least = (what) => Math.round(mean(changed.map((c, i) => (c[what] * frame[i]) / c.all)))
-    const first = await times(3, () => bench('', () => window.bench.firstPicture()))
-    out.floors = { table: Math.round(Math.min(...first)), turning: Math.round(mean(frame)), pointing: least('pointing'), playing: least('playing'), dealing: least('dealing') }
+    out.floors = { turning: Math.round(mean(frame)), pointing: least('pointing'), playing: least('playing'), dealing: least('dealing') }
+    // The same frames as they are really drawn, but with all the light worked out for free. What is left is what this way of drawing can't avoid.
+    const each = async (how) => ({
+      turning: await how('const t = bench.time(false, 2500).sort((a, b) => a - b); return t[t.length >> 1]'),
+      pointing: await how(pointing), playing: await how('bench.play(300); return bench.playCard().cost'),
+      dealing: await how(`${states}; bench.scene.reset(false); return go(2600, dealt)`),
+    })
+    out.limits = await each(async (act) => total(await everywhere(bare({ look: true, do: act }))))
+    save()
+    // And with nothing in them at all: only cleared, smoothed and shown.
+    out.empty = await each(async (act) => total(await everywhere(drawing(`bench.drawNothing(); ${act}`))))
+    save()
     console.log(`  floors           ${JSON.stringify(out.floors)}`)
+    console.log(`  with free light  ${JSON.stringify(out.limits)}`)
+    console.log(`  with nothing     ${JSON.stringify(out.empty)}`)
   }
 
   await server.close()
   await browser.close()
-  return out
 }
 
 /**
  * Part of a game between a host, a guest and two computers. Returns what each change of the game took on average: the script
- * that ran in the page of the host, in milliseconds, and the bytes that were sent to the guest.
+ * that ran in the page of the host, in milliseconds, and the bytes that were sent to the guest. If it is `undrawn`, the host's table stays as it is.
  */
-async function playGame(browser, url, broker, size) {
+async function playGame(browser, url, broker, size, undrawn = false) {
   const contexts = await Promise.all([1, 2].map(() => browser.newContext({ ...size, reducedMotion: 'reduce' })))
   const [host, guest] = await Promise.all(contexts.map((c) => c.newPage()))
   let bytes = 0
@@ -313,6 +333,7 @@ async function playGame(browser, url, broker, size) {
     const rev = await host.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('durak:host:')))).value.rev)
     return { rev, script: of('ScriptDuration'), bytes }
   }
+  if (undrawn) await host.evaluate(() => (window.requestAnimationFrame = () => 1))
   const before = await now()
   // Whoever can does something, the same way in both builds.
   for (const page of [host, guest]) {
@@ -343,23 +364,32 @@ const known = process.env.BEFORE ? JSON.parse(readFileSync(process.env.BEFORE)) 
 const results = {}
 const save = () => writeFileSync(process.env.OUT ?? 'node_modules/.fronts/results.json', JSON.stringify(results, null, 2))
 for (const screen of screens) {
-  results[screen] = {}
+  results[screen] = { before: known[screen]?.before ?? {}, after: {} }
   for (const [when, root] of [['before', resolve(older)], ['after', resolve('.')]]) {
     console.log(`${screen}, ${when}`)
-    results[screen][when] = (when === 'before' && known[screen]?.before) || (await measure(root, screen, when === 'after'))
-    save()
+    // What is known already isn't measured again.
+    await measure(root, screen, when === 'after', results[screen][when])
   }
 }
 for (const screen of screens) {
   const { before, after } = results[screen]
   console.log(`\n${screen}`)
+  const best = { free: [], ideal: [] }
+  // Each pixel that ends up different is drawn exactly once, for nothing but the price of looking up what is on it. Every frame still has to be shown.
+  const { floors, empty } = after
+  const ideal = floors && empty && Object.fromEntries(Object.keys(floors).map((f) => [f, Math.round(empty[f] + floors[f] * (1 - empty.turning / floors.turning))]))
   const scores = Object.keys(NAMES).filter((front) => value(after, front) !== undefined).map((front) => {
     const [was, is, floor] = [value(before, front), value(after, front), after.floors?.[front]]
-    const score = Math.min(1, Math.max(was / is / 5, floor ? floor / is : 0))
-    console.log(`${NAMES[front].padEnd(34)} ${String(was).padStart(8)} ${String(is).padStart(8)} ${(was / is).toFixed(1).padStart(6)}x ${String(floor ?? '').padStart(7)} ${(score * 100).toFixed(0).padStart(4)}%`)
+    const scoreFor = (time) => Math.min(1, Math.max(was / time / 5, floor ? floor / time : 0))
+    const score = scoreFor(is)
+    // Nothing is known about the others, so they could all get full marks.
+    const [free, least] = [after.limits, ideal].map((limits) => ({ ...limits, page: after.pageUndrawn }[front])).map((time) => (time ? Math.max(score, scoreFor(time)) : 1))
+    best.free.push(free)
+    best.ideal.push(least)
+    console.log(`${NAMES[front].padEnd(34)} ${String(was).padStart(8)} ${String(is).padStart(8)} ${(was / is).toFixed(1).padStart(6)}x ${String(floor ?? '').padStart(7)} ${(score * 100).toFixed(0).padStart(4)}%${free < 1 ? `   with free light ${(free * 100).toFixed(0)}%, ideally ${(least * 100).toFixed(0)}%` : ''}`)
     return score
   })
-  console.log(`${scores.length} of ${Object.keys(NAMES).length} fronts: ${(mean(scores) * 100).toFixed(1)}%`)
+  console.log(`${scores.length} of ${Object.keys(NAMES).length} fronts: ${(mean(scores) * 100).toFixed(1)}%, with free light at most ${(mean(best.free) * 100).toFixed(1)}%, ideally at most ${(mean(best.ideal) * 100).toFixed(1)}%`)
   if (after.expertMoves) console.log(`The Expert ${before.expertMoves === after.expertMoves ? 'makes the same moves' : 'MAKES OTHER MOVES'}`)
 }
 process.exit()

@@ -40,6 +40,9 @@ body {
 /* Everything inside is positioned, so the padding does not move it. table.ts reads these two sizes from it. */
 #app { position: fixed; inset: 0; padding: var(--top) 0 var(--raise); }
 #stage { position: absolute; inset: 0; padding: inherit; }
+/* The picture of the table behind the front page. The cloth goes on beyond the sides of most screens. */
+#front { position: absolute; top: 0; height: 100%; max-width: none; user-select: none; pointer-events: none; }
+#front[hidden] { display: none; }
 #table { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
 /* Zoomed in, pinches on the table go to the page, so that it can always be zoomed out again. */
 .zoomed #table { touch-action: manipulation !important; }

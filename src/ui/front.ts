@@ -2,6 +2,7 @@
 import '@fontsource-variable/podkova'
 import './style.css'
 import { hostKey, isApp, wasSeated } from '../net/keys'
+import { layBackdrop } from './backdrop'
 import { orderEarly } from './easel'
 import { codeInUrl, openHome, showOpening } from './home'
 import type { Door } from './home'
@@ -29,4 +30,5 @@ const game: Promise<Door | null> = import('./main').then(({ start }) => start(at
   openHome(door, 'The game did not load. Check your connection and reload the page.')
   return null
 })
-orderEarly()
+// Without a picture of it, the table behind the form has to be drawn, and its cloth takes longest.
+if (!atHome || !layBackdrop()) orderEarly()

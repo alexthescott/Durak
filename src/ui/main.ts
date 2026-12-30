@@ -32,6 +32,7 @@ import { Lesson } from './lesson'
 import { clearReactions, followReactions, popUp, reactionTray } from './reactions'
 import { PAGES } from './rules'
 import { tablePicture } from './previews'
+import { layBackdrop } from './backdrop'
 import { SETTINGS } from './settings'
 import { loadRecordings } from './recordings'
 import { cuesFor, playCues, playReaction } from './sound'
@@ -984,7 +985,7 @@ export async function start(waiting: boolean): Promise<Door | null> {
   // Card faces are painted once, so the typeface has to be there first.
   await document.fonts.load(`700 80px ${CARD_FONT}`, rankShort(12)).catch(() => {})
   try {
-    table = new TableScene($<HTMLCanvasElement>('table'), waiting)
+    table = new TableScene($<HTMLCanvasElement>('table'), waiting, layBackdrop)
   } catch (err) {
     console.error(err)
     render(ui, h('section', { class: 'home' }, h('h1', {}, 'Durak'),

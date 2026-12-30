@@ -3,7 +3,9 @@ import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, GreaterDepth,
 import type { Box2 } from 'three'
 
 /** The corners of a convex part of the screen, in order around it, in CSS pixels from the bottom left. */
-export type Patch = Vector2[]
+export type Outline = Vector2[]
+/** An outline, and maybe a convex part of it that is as it was. */
+export type Patch = Outline & { same?: Outline }
 
 const AROUND = Array.from({ length: 8 }, (_, i) => {
   const a = (i / 8) * Math.PI * 2
@@ -12,8 +14,11 @@ const AROUND = Array.from({ length: 8 }, (_, i) => {
 })
 
 /** The tightest convex outline around `points` that keeps `margin` away from them. */
-export function patchAround(points: Vector2[], margin: number): Patch {
-  const all = points.flatMap((p) => AROUND.map((a) => new Vector2(p.x + a.x * margin, p.y + a.y * margin)))
+export function patchAround(points: Vector2[], margin: number): Outline {
+  return hullOf(points.flatMap((p) => AROUND.map((a) => new Vector2(p.x + a.x * margin, p.y + a.y * margin))))
+}
+
+function hullOf(all: Vector2[]): Outline {
   all.sort((a, b) => a.x - b.x || a.y - b.y)
   const half = (sorted: Vector2[]) => {
     const out: Vector2[] = []
@@ -29,6 +34,51 @@ export function patchAround(points: Vector2[], margin: number): Patch {
     return out.slice(0, -1)
   }
   return [...half(all), ...half(all.reverse())]
+}
+
+/** The part of `outline` that is more than `inset` to the left of the line from `a` to `b`. */
+function leftOf(outline: Outline, a: Vector2, b: Vector2, inset: number): Outline {
+  const [dx, dy] = [b.x - a.x, b.y - a.y]
+  const length = Math.hypot(dx, dy)
+  const inside = (p: Vector2) => (dx * (p.y - a.y) - dy * (p.x - a.x)) / length - inset
+  return outline.flatMap((p, i) => {
+    const next = outline[(i + 1) % outline.length]!
+    const [here, there] = [inside(p), inside(next)]
+    const cut = here < 0 !== there < 0 ? [p.clone().lerp(next, here / (here - there))] : []
+    return here < 0 ? cut : [p, ...cut]
+  })
+}
+
+/** What the convex outlines around each of `shapes` have in common, `margin` pixels away from the edge of every one, or null if that is nothing. */
+export function sharedBy(shapes: Vector2[][], margin: number): Outline | null {
+  const hulls = shapes.map((points) => hullOf([...points]))
+  // Seen from the side, there is nothing to it.
+  if (hulls.some((hull) => hull.length < 3)) return null
+  let out = hulls[0]!
+  for (const hull of hulls) {
+    for (const [i, a] of hull.entries()) out = leftOf(out, a, hull[(i + 1) % hull.length]!, margin)
+  }
+  return out.length > 2 ? out : null
+}
+
+/** How far the pieces of a patch reach into each other, in pixels. If they only met, rounding could leave a gap. */
+const SEAM = 0.5
+
+/** Convex pieces that make up `patch` without what is the same in it. */
+export function piecesOf(patch: Patch): Outline[] {
+  const { same } = patch
+  if (!same || same.length < 3) return [patch]
+  const pieces: Outline[] = []
+  let rest: Outline = patch
+  // Cuts off whatever lies beyond one side after the other.
+  for (const [i, a] of same.entries()) {
+    const b = same[(i + 1) % same.length]!
+    if (a.distanceToSquared(b) < 1e-6) continue
+    pieces.push(leftOf(rest, b, a, -SEAM))
+    rest = leftOf(rest, a, b, 0)
+    if (rest.length < 3) break
+  }
+  return pieces.filter((piece) => piece.length > 2)
 }
 
 /** Puts things that are close together into the same group. `apart` is the area that a group of its own is worth. */
@@ -86,7 +136,7 @@ export class Mask extends Mesh<BufferGeometry, ShaderMaterial> {
   open(patches: Patch[], size: Vector2, background: Color): boolean {
     const { array } = this.corners
     let n = 0
-    for (const patch of patches) {
+    for (const patch of patches.flatMap(piecesOf)) {
       if (n + patch.length * 9 > array.length) return false
       for (let i = 2; i < patch.length; i++) {
         for (const { x, y } of [patch[0]!, patch[i - 1]!, patch[i]!]) {

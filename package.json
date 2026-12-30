@@ -21,6 +21,7 @@
     "bench:check": "node bench/check.mjs",
     "bench:fronts": "node bench/fronts.mjs",
     "previews": "node bench/previews.mjs",
+    "front": "node bench/front.mjs",
     "invites": "node bench/invites.mjs",
     "icons": "node bench/icons.mjs",
     "reflections": "node bench/reflections.mjs"

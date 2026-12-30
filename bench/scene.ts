@@ -3,12 +3,14 @@
  * Exposes `window.bench`; see run.mjs.
  */
 import '@fontsource-variable/podkova'
-import { Mesh, MeshBasicMaterial, ShaderLib, WebGLRenderer } from 'three'
-import type { Color, Scene } from 'three'
+import { Mesh, MeshBasicMaterial, ShaderLib, Vector3, WebGLRenderer } from 'three'
+import type { Color, Object3D, Scene } from 'three'
 import type { Card } from '../src/engine/cards'
 import type { GameView } from '../src/engine/view'
 import { optionsFor } from '../src/engine/view'
 import type { ThemeId } from '../src/themes'
+import { LARGEST } from '../src/ui/backdrop'
+import { Mask } from '../src/ui/patches'
 import { LEVELS, SIZE, makeReflections } from '../src/ui/reflections'
 import { TableScene } from '../src/ui/table'
 
@@ -35,6 +37,7 @@ type Internals = {
   picture: { renderer: WebGLRenderer }
   scene: Scene
   draw(): void
+  unveil(wanted: () => boolean): Promise<boolean>
   frame: number
   shadowsStale: boolean
   /** Not in builds from before there was one. */
@@ -91,22 +94,27 @@ const bench = {
     ctx.drawImage(document.querySelector('canvas')!, 0, 0, width, height)
     return small.toDataURL('image/webp', 0.82)
   },
-  /** Milliseconds that compiling and drawing the front page takes, and nothing else, with all that it needs in memory already. */
-  async firstPicture(): Promise<number> {
+  /**
+   * The table behind the front page, as large as the window, with its cards `side` table units right of the middle on wide
+   * screens. Upright, `showing` says how much there is room for. Says as well where the cards and the cap end, as a part of the height.
+   */
+  async home(side: number, showing: 'all' | 'cap' | 'none'): Promise<{ cards: number; cap: number }> {
+    const ends = { cards: 0, cap: 0 }
     this.scene = new TableScene(document.querySelector('canvas')!, true)
-    const { picture } = this.scene as unknown as { picture: { addReflections(): Promise<void>; load(): Promise<boolean>; paintInTurns(...args: unknown[]): Promise<boolean> } }
-    picture.load = async () => (await picture.addReflections(), true)
-    const { paintInTurns } = picture
-    let took = 0
-    picture.paintInTurns = async (...args) => {
-      const start = performance.now()
-      const done = await paintInTurns.apply(picture, args)
-      took = performance.now() - start
-      return done
-    }
+    const inner = this.scene as unknown as { spread(): object; cards: Map<string, { corners: Vector3[] }>; cap: Object3D; view: { toScreen(p: Vector3): { y: number } } }
+    inner.spread = () => ({ side, size: LARGEST })
+    const lowest = (points: Vector3[]) => Math.max(...points.map((p) => inner.view.toScreen(p).y)) / innerHeight
     this.scene.showHome()
+    ends.cards = lowest([...inner.cards.values()].flatMap(({ corners }) => corners))
+    ends.cap = lowest([new Vector3(0.44, 0.35, inner.cap.position.z + 1.1)])
+    if (showing !== 'all') this.scene.titleTop = () => (showing === 'cap' ? ends.cap * innerHeight : 0)
+    this.scene.fitHome()
     await this.scene.ready()
-    return took
+    this.halt()
+    this.inner.draw()
+    this.halt()
+    this.finish()
+    return ends
   },
   /** People gathering around a table, with the host about to look at the others. */
   async gather(theme: ThemeId): Promise<void> {
@@ -162,6 +170,13 @@ const bench = {
     const before = this.pixels()
     await this.prepared()
     const out = [{ theme: 'while the others were made ready', different: count(before, this.pixels()) }]
+    // The first picture of a table is drawn in strips, unlike the one from before. A gap between them would show what was there, so that has to go.
+    this.inner.scene.visible = false
+    this.frame(true)
+    this.inner.scene.visible = true
+    await this.inner.unveil(() => true)
+    this.halt()
+    out.push({ theme: 'drawn in strips', different: count(before, this.pixels()) })
     const first: Uint8Array[] = []
     for (const theme of themes) {
       await this.switchTo(theme)
@@ -291,6 +306,18 @@ const bench = {
       vec3 outgoingLight = found * diffuseColor.rgb + totalEmissiveRadiance;
       #include <opaque_fragment>
     }`
+  },
+  /** From now on, frames contain nothing: they are only cleared, smoothed and shown, wherever something would have changed. */
+  drawNothing(): void {
+    const { scene, picture: { renderer } } = this.inner
+    const { render } = renderer
+    renderer.render = (what, camera) => {
+      // The mask is what clears the parts that change.
+      const things = what === (scene as Object3D) ? scene.children.filter((o) => o.visible && !(o instanceof Mask)) : []
+      for (const o of things) o.visible = false
+      render.call(renderer, what, camera)
+      for (const o of things) o.visible = true
+    }
   },
   /** Milliseconds for a whole frame with every surface in one plain colour: no light, no shadows, no texture. */
   timeFlat(budget: number): number[] {
