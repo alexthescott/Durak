@@ -3,7 +3,7 @@ import { botMove } from '../src/engine/bot'
 import { cleanCode, isCode, loadIdentity, newCode, newIdentity, open, openBytes, roomSecret, seal, typedCode } from '../src/net/crypto'
 import type { RoomSecret } from '../src/net/crypto'
 import { GuestRoom } from '../src/net/guest'
-import { HostRoom, STALLED_AFTER, TAKE_COUNTDOWN, TAKE_GRACE, newRoom } from '../src/net/host'
+import { FORWARD_EVERY, HostRoom, STALLED_AFTER, TAKE_COUNTDOWN, TAKE_GRACE, newRoom } from '../src/net/host'
 import type { SavedRoom } from '../src/net/host'
 import { BOT_NAMES, botName } from '../src/net/names'
 import { cleanName } from '../src/net/protocol'
@@ -650,6 +650,81 @@ describe('rooms', () => {
     }
     expect(host.view.game!.over).toBeDefined()
     expect(Math.max(...passes)).toBeGreaterThan(1)
+  })
+
+  describe('fast-forward', () => {
+    /** Alex and Ann have got away, and three computers are left. */
+    async function onlyComputersLeft() {
+      const { host } = await makeHost()
+      const a = await makeGuest('Ann')
+      await settle()
+      for (let i = 0; i < 3; i++) host.addBot()
+      host.start()
+      const inner = host as unknown as { room: SavedRoom }
+      const { game } = inner.room
+      const people = [host.me, a.guest.me]
+      const bots = game!.players.filter((p) => !people.includes(p.id))
+      inner.room.game = {
+        ...game!, deck: [], trumpCard: 'Hearts2', attacker: bots[0]!.id, defender: bots[1]!.id, table: [], finished: people,
+        discard: [...game!.deck, ...game!.players.filter((p) => people.includes(p.id)).flatMap((p) => p.hand)],
+        players: game!.players.map((p) => (people.includes(p.id) ? { ...p, hand: [] } : p)),
+      }
+      return { host, a, inner }
+    }
+    const finished = async (host: HostRoom) => {
+      for (let i = 0; i < 2000 && !host.view.game!.over; i++) await new Promise((r) => setTimeout(r, 5))
+      await settle()
+    }
+
+    it('is not there while a person can still lose', async () => {
+      const { host } = await makeHost()
+      host.addBot()
+      host.addBot()
+      expect(host.view.forward).toBeUndefined()
+      host.start()
+      expect(host.view.forward).toBeUndefined()
+      const before = host.view.rev
+      host.forward()
+      expect(host.view.rev).toBe(before)
+    })
+
+    it('plays to the end without waiting for the clock, whoever asks for it', async () => {
+      const { host, a } = await onlyComputersLeft()
+      // Never moves on, so nothing here is down to the pace of the computers or the countdown.
+      const at = clock
+      expect(host.view.forward).toBe('can')
+      a.guest.forward()
+      await settle()
+      expect(host.view.forward).toBe('on')
+      await settle()
+      expect(a.guest.view!.forward).toBe('on')
+      await finished(host)
+      expect(clock).toBe(at)
+      expect(host.view.game!.over).toBeDefined()
+      expect(host.view.forward).toBeUndefined()
+      expect(a.guest.view!.game!.over).toEqual(host.view.game!.over)
+    }, 30_000)
+
+    it('stops when someone takes their seat back', async () => {
+      const { host, a, inner } = await onlyComputersLeft()
+      // Ann is still in it, with the computer playing for them.
+      const game = inner.room.game!
+      const [card, ...rest] = game.discard
+      inner.room.game = {
+        ...game, finished: [host.me], discard: rest, players: game.players.map((p) => (p.id === a.guest.me ? { ...p, hand: [card!] } : p)),
+      }
+      expect(host.view.forward).toBeUndefined()
+      host.coverFor(a.guest.me)
+      expect(host.view.forward).toBe('can')
+      host.forward()
+      a.guest.back()
+      await settle()
+      await new Promise((r) => setTimeout(r, 2 * FORWARD_EVERY))
+      expect(host.view.forward).toBeUndefined()
+      const { rev } = host.view
+      await new Promise((r) => setTimeout(r, 3 * FORWARD_EVERY))
+      expect(host.view.rev).toBe(rev)
+    })
   })
 
   it('remembers who lost after they have left', async () => {

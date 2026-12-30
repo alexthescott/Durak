@@ -321,6 +321,14 @@ try {
       assert.match(await page.textContent('.status'), /9, 10, J, Q or K against W/)
       await everySize(page, 'as much to read as there can be')
 
+      await arrange(page, code, ({ game, me, left, right }) => {
+        const [{ hand }] = game.players
+        Object.assign(game, { attacker: left, defender: right, finished: [me], discard: [...game.deck, ...hand], deck: [], table: [] })
+        game.players[0].hand = []
+      })
+      assert.equal(await page.textContent('.controls button'), 'Fast forward')
+      await everySize(page, 'only computers left')
+
       await arrange(page, code, ({ room, game, members, me }) => {
         const [gone] = members.splice(2, 1)
         // Joined after the deal, in the place of someone who left.

@@ -31,7 +31,7 @@ export interface Effort {
   /** When to settle for the best move so far, in milliseconds. */
   time: number
 }
-const EFFORT: Effort = { games: 40, positions: 1000, time: 90 }
+const EFFORT: Effort = { games: 150, positions: 5000, time: 90 }
 
 /** How many moves to play out before calling it a stalemate, which counts as half lost. */
 const LONGEST_GAME = 400
@@ -54,16 +54,38 @@ export function expertMove(view: GameView, id: string, memory: Memory, random: R
   if (moves.length < 2) return habit
 
   const lost = moves.map(() => 0)
+  /** How often a move and the habit ended differently on the same deal. */
+  const differed = moves.map(() => 0)
+  let left = moves.map((_, m) => m)
   const next = new Mind()
-  for (let i = 0; i < games && (i < 4 || performance.now() < until); i++) {
+  for (let i = 1; i <= games && left.length > 1 && (i <= 4 || performance.now() < until); i++) {
     // Every move is tried on the same deal, so luck with the cards doesn't decide between them.
     now.read((game = imagine(view, id, memory, random)))
-    moves.forEach((move, m) => {
-      next.copy(now).play(seat, move)
-      lost[m]! += next.playOut(seat, LONGEST_GAME)
-    })
+    let byHabit = 0
+    for (const m of left) {
+      next.copy(now).play(seat, moves[m]!)
+      const fool = next.playOut(seat, LONGEST_GAME)
+      if (m === 0) byHabit = fool
+      lost[m]! += fool
+      differed[m]! += (fool - byHabit) ** 2
+    }
+    if (i % ROUND === 0) left = stillInIt(left, lost, i)
   }
-  return actionOf(moves[lost.indexOf(Math.min(...lost))]!, game)
+  const best = left.reduce((a, b) => (lost[b]! < lost[a]! ? b : a))
+  // A few games more or less can be luck. Then the habit is the better guess, and doesn't change from one card to the next.
+  const luck = left[0] === 0 && lost[0]! - lost[best]! < Math.sqrt(differed[best]!)
+  return actionOf(moves[luck ? 0 : best]!, game)
+}
+
+/** After this many games, the moves that are clearly worse are dropped, which leaves more time for the others. */
+const ROUND = 16
+
+/** The habit stays for longer, because everything is compared with it. */
+function stillInIt(moves: number[], lost: readonly number[], games: number): number[] {
+  const least = Math.min(...moves.map((m) => lost[m]!))
+  const chance = Math.min(0.5, Math.max(0.05, least / games))
+  const spread = 2.2 * Math.sqrt(2 * chance * (1 - chance) * games)
+  return moves.filter((m) => lost[m]! - least < (m === 0 ? 2 * spread : spread))
 }
 
 const isDuel = (view: GameView): boolean => view.deck === 0 && view.players.filter((p) => p.cards > 0).length === 2

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { fullDeck } from '../src/engine/cards'
+import { fullDeck, rankOf } from '../src/engine/cards'
 import type { Card, RandomInt } from '../src/engine/cards'
-import { newGame, play } from '../src/engine/game'
+import { endTake, newGame, play } from '../src/engine/game'
 import type { Game } from '../src/engine/game'
 import { viewFor } from '../src/engine/view'
 import { LEVEL_IDS, asLevel, botMove } from '../src/engine/bot'
@@ -45,6 +45,58 @@ describe('levels', () => {
     expect(taken).toEqual([...taken].sort((a, b) => b - a))
     expect(taken[2]).toBeGreaterThan(0)
     expect(taken[3]).toBe(0)
+  })
+
+  it('take a table they cannot beat all of before spending any cards on it', () => {
+    // The king and the six can be beaten, but nothing is left for the queen.
+    const g = setup([['Clubs2', 'Clubs3'], ['Clubs14', 'Clubs7', 'Spades3', 'Spades4'], ['Spades6']])
+    const table = (['Clubs13', 'Diamonds12', 'Clubs6'] as const).map((card) => ({ attack: card, by: 'a' }))
+    expect(botMove(viewFor({ ...g, table }, 'b'), 'b')).toEqual(take())
+  })
+
+  it('take a card early on rather than spend a high trump on it, but not once the deck is gone', () => {
+    const hands: Card[][] = [['Clubs5', 'Clubs6'], ['Hearts13', 'Spades9', 'Spades10', 'Diamonds9', 'Diamonds11', 'Diamonds12']]
+    const early = play(setup(hands, fullDeck().filter((c) => !hands.flat().includes(c)).slice(0, 30)), 'a', attack('Clubs5'))
+    expect(botMove(viewFor(early, 'b'), 'b')).toEqual(take())
+    expect(botMove(viewFor(play(setup(hands), 'a', attack('Clubs5')), 'b'), 'b')).toEqual(defend('Hearts13', 'Clubs5'))
+  })
+
+  it('fish for high cards early on, when they are going to take anyway', () => {
+    const hands: Card[][] = [['Spades8'], ['Clubs13', 'Clubs7', 'Spades3', 'Spades4', 'Spades5', 'Diamonds4'], ['Spades6']]
+    const deck = fullDeck().filter((c) => !hands.flat().includes(c) && !['Clubs5', 'Diamonds12'].includes(c)).slice(0, 30)
+    const g = { ...setup(hands, deck), table: (['Clubs5', 'Diamonds12'] as const).map((card) => ({ attack: card, by: 'a' })) }
+    // The queen can't be beaten, so the king comes back to them, with any other kings it draws out.
+    const next = play(g, 'b', botMove(viewFor(g, 'b'), 'b')!)
+    expect(next.table[0]!.defence).toBe('Clubs13')
+    expect(botMove(viewFor(next, 'b'), 'b')).toEqual(take())
+  })
+
+  it('only give up halfway because of a card added since', () => {
+    for (const level of ['medium', 'hard'] as const) {
+      const random = seeded(7)
+      let [begun, gaveUp] = [0, 0]
+      for (let seed = 0; seed < 300; seed++) {
+        let g = newGame([...'abcd'].slice(0, 2 + (seed % 3)), random)
+        /** The last thing that happened to the table was that the defender beat a card, and not to fish. */
+        let beaten = false
+        for (let i = 0; i < 3000 && !g.over; i++) {
+          const found = g.players.map((p) => [p.id, botMove(viewFor(g, p.id), p.id, level, random)] as const).find(([, m]) => m)
+          if (!found) {
+            g = endTake(g)
+            continue
+          }
+          const [id, move] = found
+          if (beaten && id === g.defender) {
+            begun++
+            if (move!.type === 'take') gaveUp++
+          }
+          beaten = move!.type === 'defend' && (rankOf(move!.card) < 13 || g.deck.length <= 12)
+          g = play(g, id, move!)
+        }
+      }
+      expect(begun).toBeGreaterThan(200)
+      expect(gaveUp / begun).toBeLessThan(0.005)
+    }
   })
 
   it('let the Expert see further than one card', () => {

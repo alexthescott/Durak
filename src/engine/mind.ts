@@ -1,6 +1,6 @@
 /**
- * The game as the Expert plays it in its head: the same rules as game.ts, and the same habits as `hardMove`,
- * on numbers in place of names. The Expert goes through thousands of positions before a single move, and
+ * The game as the computer plays it in its head: the same rules as game.ts, on numbers in place of names, and the
+ * habits that every level starts from. The Expert goes through thousands of positions before a single move, and
  * making a new `Game` for each of them took most of its time. A test plays both side by side.
  *
  * Cards are 0 to 51, by suit and then by rank, and players are numbered by seat.
@@ -9,6 +9,7 @@ import { SUITS, rankOf, suitOf } from './cards'
 import type { Card } from './cards'
 import { tableRanks, trumpOf } from './game'
 import type { Action, Game } from './game'
+import type { GameView } from './view'
 
 const DECK = 52
 const SEATS = 6
@@ -39,6 +40,45 @@ const move = (kind: number, card = 0, on = 0): Move => kind | (card << 3) | (on 
 const kindOf = (m: Move): number => m & 7
 const cardOf = (m: Move): number => (m >> 3) & 63
 const onOf = (m: Move): number => m >> 9
+
+/**
+ * What a player cares about, in points. Cards are worth more the higher they are, with an eight at nothing, and
+ * every choice comes down to which hand would be worth the most afterwards. The numbers were found by having
+ * thousands of variations play each other.
+ */
+interface Taste {
+  /** What each rank adds. */
+  rank: number
+  /** What being a trump adds. */
+  trump: number
+  /** What each card costs that will have to be got rid of: any above six, or any at all once the deck is gone. */
+  hold: number
+  /** What it costs to take the table, and miss the next attack. */
+  turn: number
+  /** What it costs to beat a card with a rank that isn't on the table yet, which lets others add more. */
+  fresh: number
+  bounce: number
+  /** What it is worth to open with a card that there are more of to follow. */
+  pair: number
+  /** A card worth less than this is added to an attack. */
+  add: number
+  /** The same, once the defender is taking and will get to keep it. */
+  give: number
+  /** The lowest rank to fish with. */
+  fish: number
+}
+const NEVER = 99
+/** The lowest rank the Expert considers fishing with, a nine, as `RANK` counts them. */
+const FISHING = 7
+const EARLY: Taste = { rank: 0.26, trump: 10.3, hold: 0.8, turn: 5.7, fresh: 1.3, bounce: -3, pair: 0, add: 2.9, give: 7, fish: 13 }
+const LATE: Taste = { rank: 0.64, trump: 11.7, hold: 4.4, turn: 9.9, fresh: 0, bounce: 0.6, pair: 2.6, add: 5.2, give: 8.5, fish: NEVER }
+const DECK_GONE: Taste = { rank: 0.33, trump: 4.9, hold: 4.6, turn: 8, fresh: 1.2, bounce: 1, pair: 0, add: Infinity, give: Infinity, fish: NEVER }
+/** How many cards are left in the deck when it gets late. */
+const LATE_FROM = 12
+
+/** Notes while planning a defence: which attacks have an answer, and which cards in the hand are spoken for. */
+const answered = new Uint8Array(DECK)
+const spoken = new Uint8Array(DECK)
 
 export class Mind {
   /** All the lists below, one after the other, so that they are copied in one go. */
@@ -106,6 +146,15 @@ export class Mind {
     this.over = game.over !== undefined
     this.durak = game.over?.durak ? seatOf(game.over.durak) : -1
     return this
+  }
+
+  /** Starts from what one player sees. The cards they can't see are only there to be counted. */
+  see(view: GameView, id: string): this {
+    const unseen = (n: number) => Array<Card>(n).fill(view.trumpCard)
+    return this.read({
+      ...view, deck: unseen(view.deck), discard: [],
+      players: view.players.map((p) => ({ id: p.id, done: p.done, hand: p.id === id ? view.hand : unseen(p.cards) })),
+    })
   }
 
   /** Becomes the same as another. */
@@ -187,63 +236,131 @@ export class Mind {
     return fits(left) | ((right === left ? NONE : fits(right)) << 8)
   }
 
-  /** What `hardMove` does in this seat. */
+  private taste(): Taste {
+    return this.left === 0 ? DECK_GONE : this.left <= LATE_FROM ? LATE : EARLY
+  }
+
+  private worth(card: number, taste: Taste): number {
+    return taste.rank * (RANK[card]! - 6) + (SUIT[card] === this.trump ? taste.trump : 0)
+  }
+
+  /** What anyone but the Expert does in this seat, going by nothing but their own hand and what is on the table. */
   habit(seat: number): Move {
     const { hands, trump } = this
     const start = seat * DECK
     const end = start + this.held[seat]!
     if (start === end) return NO_MOVE
+    // Every other trump is better than the two. Adding a card to a table being taken can't wait, though.
     if (this.left > 0 && !this.taking) for (let i = start; i < end; i++) if (hands[i] === trump * 13) return move(SWAP)
-
-    if (seat === this.defender) {
-      if (this.taking || this.open === 0) return NO_MOVE
-      const target = this.hardest()
-      let [card, least] = [NONE, 1000]
-      for (let i = start; i < end; i++) {
-        const c = hands[i]!
-        if (!this.beats(c, target)) continue
-        const s = this.strength(c)
-        if (s < least) [card, least] = [c, s]
-      }
-      if (card === NONE || SUIT[card] === trump) {
-        const m = this.habitualBounce(seat, card !== NONE)
-        if (m !== NO_MOVE) return m
-      }
-      return card === NONE ? move(TAKE) : move(DEFEND, card, target)
-    }
+    if (seat === this.defender) return this.taking || this.open === 0 ? NO_MOVE : this.answer(seat)
 
     const opening = this.pairs === 0
     if (this.held[this.defender]! - this.open >= 1 && (!opening || seat === this.attacker)) {
-      let [card, least] = [NONE, 1000]
+      const taste = this.taste()
+      let [card, least] = [NONE, Infinity]
       for (let i = start; i < end; i++) {
         const c = hands[i]!
-        if (!opening && ((this.ranks >> RANK[c]! & 1) === 0 || (this.left > 0 && SUIT[c] === trump))) continue
-        const s = this.strength(c)
-        if (s < least) [card, least] = [c, s]
+        if (!opening && (this.ranks >> RANK[c]! & 1) === 0) continue
+        let worth = this.worth(c, taste)
+        if (opening) for (let j = start; j < end; j++) if (j !== i && RANK[hands[j]!] === RANK[c] && SUIT[hands[j]!] !== trump) worth -= taste.pair
+        if (worth < least) [card, least] = [c, worth]
       }
-      if (card !== NONE) return move(ATTACK, card)
+      if (card !== NONE && (opening || least < (this.taking ? taste.give : taste.add))) return move(ATTACK, card)
     }
     return !opening && (this.done >> seat & 1) === 0 ? move(DONE) : NO_MOVE
   }
 
-  /** Bounces with the cheapest card there is, but not with a trump if the attack can be beaten. */
-  private habitualBounce(seat: number, canBeat: boolean): Move {
-    if (this.left === 0 && this.holding() === 2) return NO_MOVE
+  /**
+   * How a defender deals with the whole table: beat all of it, take it, or bounce it, whichever leaves the best hand.
+   * Cards already spent on it count the same either way, so only a new attack can change their mind halfway.
+   */
+  private answer(seat: number): Move {
+    const { hands, pairs, open } = this
+    const taste = this.taste()
+    const start = seat * DECK
+    const size = this.held[seat]!
+    const end = start + size
+    const free = this.left > 0 ? HAND_SIZE : 0
+    const burden = (cards: number) => taste.hold * Math.max(0, cards - free)
+
+    // The hardest attack gets its answer first. If the cards don't stretch to all of them, none are wasted on the others.
+    answered.fill(0, 0, pairs)
+    spoken.fill(0, 0, size)
+    let first = NO_MOVE
+    let cost = 0
+    for (let n = 0; n < open && cost < Infinity; n++) {
+      let [at, most] = [0, -1]
+      for (let i = 0; i < pairs; i++) {
+        if (this.defence[i] !== NONE || answered[i]) continue
+        const s = this.strength(this.attack[i]!)
+        if (s > most) [at, most] = [i, s]
+      }
+      answered[at] = 1
+      const target = this.attack[at]!
+      let [card, least, trumping] = [-1, Infinity, true]
+      for (let i = 0; i < size; i++) {
+        const c = hands[start + i]!
+        if (spoken[i] || !this.beats(c, target)) continue
+        const trumps = SUIT[c] !== SUIT[target]
+        // The same suit always comes before a trump, which may be needed elsewhere.
+        if (trumps && !trumping) continue
+        const worth = this.worth(c, taste) + (this.ranks >> RANK[c]! & 1 ? 0 : taste.fresh)
+        if ((trumping && !trumps) || worth < least) [card, least, trumping] = [i, worth, trumps]
+      }
+      cost += least
+      if (card < 0) break
+      spoken[card] = 1
+      if (n === 0) first = move(DEFEND, hands[start + card]!, target)
+    }
+    // Playing the last card is as good as it gets.
+    const beating = cost < Infinity && this.left === 0 && size === open ? Infinity : -cost - burden(size - open)
+
+    let [gain, cards] = [0, pairs]
+    for (let i = 0; i < pairs; i++) {
+      gain += this.worth(this.attack[i]!, taste)
+      if (this.defence[i] !== NONE) (gain += this.worth(this.defence[i]!, taste)), cards++
+    }
+    const taking = gain - burden(size + cards) - taste.turn
+    let best = Math.max(taking, beating)
+    let out = taking > beating ? move(TAKE) : first
+
     const both = this.neighbours()
     const [left, right] = [both & 255, both >> 8]
-    if (left === NONE && right === NONE) return NO_MOVE
-    let [card, least] = [NONE, 1000]
-    for (let i = seat * DECK; i < seat * DECK + this.held[seat]!; i++) {
-      const c = this.hands[i]!
-      if ((this.ranks >> RANK[c]! & 1) === 0) continue
-      const s = this.strength(c)
-      if (s < least) [card, least] = [c, s]
+    // In the final duel, two computers bouncing by fixed habits can pass the same cards back and forth forever.
+    if ((left !== NONE || right !== NONE) && (this.left > 0 || this.holding() > 2)) {
+      // Whoever is closest to getting out.
+      const to = left === NONE || (right !== NONE && this.held[right]! < this.held[left]!) ? right : left
+      for (let i = start; i < end; i++) {
+        const c = hands[i]!
+        if ((this.ranks >> RANK[c]! & 1) === 0) continue
+        const bouncing = -this.worth(c, taste) - burden(size - 1) - taste.bounce
+        if (bouncing > best) [best, out] = [bouncing, move(BOUNCE, c, to)]
+      }
     }
-    if (card === NONE || (canBeat && SUIT[card] === this.trump)) return NO_MOVE
-    return move(BOUNCE, card, left === NONE || (right !== NONE && this.held[right]! < this.held[left]!) ? right : left)
+    return kindOf(out) === TAKE && open > 1 ? this.fish(seat, taste.fish) : out
   }
 
-  /** Every move worth looking into, with the habit first, so that it wins ties. Any attack but the hardest has to be beaten anyway. */
+  /**
+   * Beats one attack with a high card before taking the rest. The card comes back with the table, and until then it
+   * lets the others add more of its rank. One attack has to stay open, or the card would be gone for good.
+   */
+  private fish(seat: number, lowest: number): Move {
+    let [out, top] = [move(TAKE), lowest - 3]
+    for (let i = 0; i < this.pairs; i++) {
+      if (this.defence[i] !== NONE) continue
+      for (let j = seat * DECK; j < seat * DECK + this.held[seat]!; j++) {
+        const c = this.hands[j]!
+        if (RANK[c]! <= top || this.ranks >> RANK[c]! & 1 || !this.beats(c, this.attack[i]!)) continue
+        ;[out, top] = [move(DEFEND, c, this.attack[i]!), RANK[c]!]
+      }
+    }
+    return out
+  }
+
+  /**
+   * Every move worth looking into, with the habit first, so that it wins ties. Whoever means to beat everything may as
+   * well begin with the hardest attack. The others only matter for fishing, which takes a high card.
+   */
   choices(seat: number): Move[] {
     const habit = this.habit(seat)
     const out = [habit]
@@ -255,6 +372,11 @@ export class Mind {
       const target = this.hardest()
       const both = this.neighbours()
       if (target !== NONE) for (const c of cards) if (this.beats(c, target)) add(move(DEFEND, c, target))
+      for (let i = 0; i < this.pairs && this.open > 1; i++) {
+        const other = this.attack[i]!
+        if (other === target || this.defence[i] !== NONE) continue
+        for (const c of cards) if (RANK[c]! >= FISHING && (this.ranks >> RANK[c]! & 1) === 0 && this.beats(c, other)) add(move(DEFEND, c, other))
+      }
       for (const c of cards) {
         if ((this.ranks >> RANK[c]! & 1) === 0) continue
         for (const to of [both & 255, both >> 8]) if (to !== NONE) add(move(BOUNCE, c, to))
@@ -447,7 +569,7 @@ export class Mind {
 }
 
 /** A move from the head to the table, in `game`. */
-export function actionOf(m: Move, game: Game): Action {
+export function actionOf(m: Move, game: Pick<Game, 'bout' | 'defender' | 'table'> & { players: readonly { id: string }[] }): Action {
   const { bout, defender } = game
   const card = NAMES[cardOf(m)]!
   switch (kindOf(m)) {

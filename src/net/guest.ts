@@ -79,6 +79,10 @@ export class GuestRoom implements Room {
     return true
   }
 
+  forward(): void {
+    this.send({ t: 'forward' })
+  }
+
   leave(): void {
     if (!this.ended) this.send({ t: 'leave' })
     this.ended ??= 'closed'

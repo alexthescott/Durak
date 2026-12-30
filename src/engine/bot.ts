@@ -33,7 +33,8 @@ const SLIPS: Record<Level, number> = { beginner: 60, easy: 30, medium: 12, hard:
  * Picks a move for a computer player, or null if there is nothing to do. Weaker levels play like
  * the strongest one, except that now and then they slip up. Half of a defender's slips are picking
  * up cards they may well have been able to beat. The rest are any legal move at random, such as
- * wasting a trump or missing a chance to add a card. The Expert also needs to be told what it remembers.
+ * wasting a trump or missing a chance to add a card. But nobody begins to beat a table by mistake and
+ * then gives up on it, because people don't play like that. The Expert also needs to be told what it remembers.
  */
 export function botMove(
   view: GameView, id: string, level: Level = 'hard', random: RandomInt = cryptoRandomInt, memory?: Memory, effort?: Partial<Effort>,
@@ -41,9 +42,23 @@ export function botMove(
   const slips = (view.takes ?? 0) < STALEMATE ? SLIPS[level] : Math.max(SLIPS[level], STALEMATE_SLIPS)
   if (random(100) < slips) {
     const options = optionsFor(view, id)
-    if (options.canTake && random(2) === 0) return { type: 'take', bout: view.bout }
-    const moves = legalMoves(view, options)
-    return moves.length > 0 ? moves[random(moves.length)]! : null
+    const begun = view.table.some((p) => p.defence)
+    if (options.canTake && !begun && random(2) === 0) return { type: 'take', bout: view.bout }
+    if (!options.canTake || !begun) {
+      const moves = legalMoves(view, options).filter((m) => m.type !== 'defend' || !regrets(view, id, m))
+      return moves.length > 0 ? moves[random(moves.length)]! : null
+    }
   }
   return level === 'expert' && memory ? expertMove(view, id, memory, random, effort) : hardMove(view, id)
+}
+
+/** Whether they would take the table right after beating this one card. */
+function regrets(view: GameView, id: string, { card, target }: Extract<Action, { type: 'defend' }>): boolean {
+  const after: GameView = {
+    ...view,
+    hand: view.hand.filter((c) => c !== card),
+    table: view.table.map((p) => (p.attack === target ? { ...p, defence: card } : p)),
+    players: view.players.map((p) => (p.id === id ? { ...p, cards: p.cards - 1 } : p)),
+  }
+  return hardMove(after, id)?.type === 'take'
 }

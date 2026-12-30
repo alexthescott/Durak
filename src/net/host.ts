@@ -41,6 +41,8 @@ export const TAKE_GRACE = 500
 const THINKING: Record<Speed, number> = { fast: 500, medium: 2_500, slow: 4_500 }
 /** While someone takes the table, everyone has to be quick, or slow computers could never add a card. */
 const THINKING_QUICKLY = 1_500
+/** Time between moves while the rest of a game is fast-forwarded: quick, but the cards can still be followed. */
+export const FORWARD_EVERY = 120
 /** How long the Experts at the table may think in one go, in milliseconds. The page stands still meanwhile, and there can be several. */
 const EXPERTS_SHARE = 120
 /** Reactions sent right on time can arrive a little closer together than that. */
@@ -74,6 +76,8 @@ export class HostRoom implements Room {
   private offer: { id: string; at: number } | undefined
   private handed: Promise<HandedRoom> | undefined
   private ended: 'closed' | 'handed' | undefined
+  /** The rest of the game is being played quickly. Not saved: after a reload, or a change of host, someone has to ask again. */
+  private forwarding = false
 
   constructor(
     private room: SavedRoom,
@@ -142,6 +146,12 @@ export class HostRoom implements Room {
   /** Cards are on the table. The table, the deck and the level of the computers are fixed until it is over. */
   get playing(): boolean {
     return this.room.game !== undefined && !this.room.game.over
+  }
+
+  /** Everyone who can still lose is played by the computer. */
+  private get onlyBots(): boolean {
+    const { game } = this.room
+    return this.playing && game!.players.every((p) => game!.finished.includes(p.id) || this.member(p.id)?.bot)
   }
 
   // --- What the host can do -------------------------------------------------------------------
@@ -254,6 +264,26 @@ export class HostRoom implements Room {
     return true
   }
 
+  forward(): void {
+    if (this.ended || this.room.handover || this.forwarding || !this.onlyBots) return
+    this.forwarding = true
+    this.commit()
+    this.playForward()
+  }
+
+  /** One move, and then the next, until the game is over or someone takes their seat back. */
+  private playForward(): void {
+    if (this.ended || this.room.handover || !this.onlyBots) {
+      this.forwarding = false
+      // The move that ended the game has already told everyone.
+      if (this.playing && !this.ended) this.commit()
+      return
+    }
+    // Nobody needs the countdown when everyone left has had their say.
+    if (!this.moveBots() && this.room.game!.taking) this.finishTake()
+    setTimeout(() => this.playForward(), FORWARD_EVERY)
+  }
+
   private tooSoon(id: string, gap: number): boolean {
     if (this.now() - (this.lastReactions.get(id) ?? -Infinity) < gap) return true
     this.lastReactions.set(id, this.now())
@@ -297,17 +327,21 @@ export class HostRoom implements Room {
     }
     const stalledChanged = this.findStalled()
     if (this.online.size !== before || stalledChanged) this.commit()
-    this.moveBots()
+    // In a tab in the background, this also keeps a fast-forward going.
+    if (this.rested()) this.moveBots()
+  }
+
+  /** Whether the game has stood still for long enough for a computer to move. */
+  private rested(): boolean {
+    const pause = THINKING[this.speed]
+    return this.now() - this.thinkingSince >= (this.room.game?.taking ? Math.min(pause, THINKING_QUICKLY) : pause)
   }
 
   /**
    * One card at a time, with a pause before each, so people can follow. Passing shows nothing new,
-   * so every computer with nothing to add says so at once.
+   * so every computer with nothing to add says so at once. Returns whether anyone did anything.
    */
-  private moveBots(): void {
-    const pause = THINKING[this.speed]
-    const { taking } = this.room.game ?? {}
-    if (this.now() - this.thinkingSince < (taking ? Math.min(pause, THINKING_QUICKLY) : pause)) return
+  private moveBots(): boolean {
     this.thinkingSince = this.now()
     let moved = false
     const effort = { time: EXPERTS_SHARE / Math.max(1, this.room.members.filter((m) => !m.pub).length) }
@@ -322,6 +356,7 @@ export class HostRoom implements Room {
       if (move.type !== 'done' || this.room.game!.bout !== game.bout) break
     }
     if (moved) this.commit()
+    return moved
   }
 
   private restartWait(): void {
@@ -459,6 +494,9 @@ export class HostRoom implements Room {
         this.onReaction(from, what)
         break
       }
+      case 'forward':
+        this.forward()
+        break
       case 'leave':
         this.drop(member)
         break
@@ -563,7 +601,10 @@ export class HostRoom implements Room {
   /** Ends the round if the countdown has run out. */
   private closeTake(): void {
     if (this.ended || this.room.handover || this.takeEnds === undefined) return
-    if (this.now() < this.takeEnds + TAKE_GRACE) return
+    if (this.now() >= this.takeEnds + TAKE_GRACE) this.finishTake()
+  }
+
+  private finishTake(): void {
     this.room.game = endTake(this.room.game!)
     this.thinkingSince = this.now()
     this.afterPlay()
@@ -604,6 +645,7 @@ export class HostRoom implements Room {
       })),
       ...(game && { game: viewFor(game, id) }),
       ...(this.takeEnds !== undefined && { takeLeft: Math.max(0, this.takeEnds - this.now()) }),
+      ...(this.onlyBots && { forward: this.forwarding ? 'on' : 'can' }),
       ...(durak && { durak }),
     }
   }

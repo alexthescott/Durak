@@ -2,9 +2,9 @@
  * The Expert as it was when it still thought in whole games, with the same `play` and `hardMove` as everyone
  * else. It is slow, but it can't get the rules wrong. The real one has to agree with it on every move.
  */
-import { fullDeck, shuffle, strength } from '../src/engine/cards'
+import { fullDeck, rankOf, shuffle, strength } from '../src/engine/cards'
 import type { Card, RandomInt } from '../src/engine/cards'
-import { endTake, play, trumpOf, unbeaten } from '../src/engine/game'
+import { endTake, play, tableRanks, trumpOf, unbeaten } from '../src/engine/game'
 import type { Action, Game } from '../src/engine/game'
 import { hardMove, legalMoves } from '../src/engine/moves'
 import { optionsFor, viewFor } from '../src/engine/view'
@@ -47,13 +47,24 @@ export function expertMove(view: GameView, id: string, memory: Memory, random: R
   if (moves.length < 2) return habit
 
   const lost = moves.map(() => 0)
-  for (let i = 0; i < games && (i < 4 || performance.now() < until); i++) {
+  const differed = moves.map(() => 0)
+  let left = [...moves.keys()]
+  for (let i = 1; i <= games && left.length > 1 && (i <= 4 || performance.now() < until); i++) {
     // Every move is tried on the same deal, so luck with the cards doesn't decide between them.
     const game = imagine(view, id, memory, random)
-    moves.forEach((move, m) => (lost[m]! += playOut(play(game, id, move), id)))
+    const ends = new Map(left.map((m) => [m, playOut(play(game, id, moves[m]!), id)]))
+    for (const [m, end] of ends) {
+      lost[m]! += end
+      differed[m]! += (end - (ends.get(0) ?? 0)) ** 2
+    }
+    if (i % 16 > 0) continue
+    const least = Math.min(...left.map((m) => lost[m]!))
+    const chance = Math.min(0.5, Math.max(0.05, least / i))
+    const spread = 2.2 * Math.sqrt(2 * chance * (1 - chance) * i)
+    left = left.filter((m) => lost[m]! - least < (m === 0 ? 2 * spread : spread))
   }
-  const best = lost.indexOf(Math.min(...lost))
-  return moves[best]!
+  const best = left.find((m) => lost[m] === Math.min(...left.map((l) => lost[l]!)))!
+  return moves[left.includes(0) && lost[0]! - lost[best]! < Math.sqrt(differed[best]!) ? 0 : best]!
 }
 
 const isDuel = (view: GameView): boolean => view.deck === 0 && view.players.filter((p) => p.cards > 0).length === 2
@@ -61,10 +72,16 @@ const isDuel = (view: GameView): boolean => view.deck === 0 && view.players.filt
 /** The moves to choose from, with the one Hard would make first, so that it wins ties. */
 function worthTrying(view: GameView, id: string, habit: Action): Action[] {
   const all = legalMoves(view, optionsFor(view, id)).filter((m) => m.type !== 'swap')
-  // The hardest attack comes first, as for Hard. Every attack has to be beaten anyway, so the order is no choice.
+  // The hardest attack comes first, as for Hard. Beating another one instead only makes sense with a high card, to fish.
   const trump = trumpOf(view)
   const [hardest] = unbeaten(view.table).map((p) => p.attack).sort((a, b) => strength(b, trump) - strength(a, trump))
-  const moves = all.filter((m) => m.type !== 'defend' || m.target === hardest)
+  const on = tableRanks(view.table)
+  const fishing = unbeaten(view.table).flatMap(({ attack }) =>
+    all.filter((m) => m.type === 'defend' && m.target === attack && attack !== hardest && rankOf(m.card) >= 9 && !on.has(rankOf(m.card))))
+  const moves = [
+    ...all.filter((m) => m.type === 'attack' || (m.type === 'defend' && m.target === hardest)), ...fishing,
+    ...all.filter((m) => m.type !== 'attack' && m.type !== 'defend'),
+  ]
   const isHabit = (m: Action) => JSON.stringify(m) === JSON.stringify(habit)
   return [habit, ...moves.filter((m) => !isHabit(m))]
 }

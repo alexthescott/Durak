@@ -479,7 +479,8 @@ describe('bouncing', () => {
   it('is used by the computer to save a trump or avoid taking', () => {
     const g = play(setup([['Clubs5', 'Clubs6'], ['Diamonds5', 'Hearts3'], ['Spades6', 'Spades7', 'Spades8']]), 'a', attack('Clubs5'))
     expect(botMove(viewFor(g, 'b'), 'b')).toEqual(bounce('Diamonds5', 'c'))
-    const g2 = play(setup([['Clubs5', 'Clubs6'], ['Diamonds5', 'Clubs9'], ['Spades6', 'Spades7']]), 'a', attack('Clubs5'))
+// But not with a trump, if a plain card will do.
+    const g2 = play(setup([['Clubs5', 'Clubs6'], ['Hearts5', 'Clubs9', 'Clubs10'], ['Spades6', 'Spades7', 'Spades8']]), 'a', attack('Clubs5'))
     expect(botMove(viewFor(g2, 'b'), 'b')).toEqual(defend('Clubs9', 'Clubs5'))
   })
 })

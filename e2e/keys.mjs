@@ -43,6 +43,7 @@ async function deal(position) {
       attacker: by(game.attacker), defender: by(game.defender),
       players: seats.map((id, i) => ({ id, hand: game.hands[i], done: false })),
       table: game.table.map((pair) => ({ ...pair, by: by(game.attacker) })),
+      ...(game.out && { deck: [], finished: [seats[0]] }),
     }
     localStorage.setItem(key, JSON.stringify(saved))
     location.reload()
@@ -156,6 +157,16 @@ try {
   // The Diamonds9 could have followed.
   assert.equal((await hand()).length, 4, 'holding Enter played more than one card')
   log('holding Enter plays one card')
+
+  await deal({ attacker: 1, defender: 2, table: [], hands: [[], ...others], out: true })
+  assert.deepEqual(await ids('.controls button'), ['forward'])
+  // Moving takes each computer about three seconds, so this would last most of a minute by itself.
+  await press('f')
+  await page.waitForSelector('.result', { timeout: 15_000 })
+  assert.match(await page.textContent('.result h2'), /is the durak|a draw/i)
+  log('fast-forwarded a game that only computers were left in')
+  await page.click('#again')
+  await page.waitForSelector('.keys [id^=card-]', { state: 'attached' })
 
   await deal(defending)
   await press('ArrowRight')

@@ -660,6 +660,7 @@ const fitText = new ResizeObserver((entries) => {
 
 function controls(game: GameView, options: Options, myMove: boolean): HTMLElement {
   const { bout } = game
+  const { forward } = room!.view!
   // Choosing a way to bounce takes the place of taking. Pressing the card again goes back.
   const ways = (selected && options.bounces.get(selected)) || []
   const canSwap = options.canSwap && ways.length === 0
@@ -669,7 +670,9 @@ function controls(game: GameView, options: Options, myMove: boolean): HTMLElemen
   const section = h('section', { class: 'controls' },
     h('p', { class: myMove ? 'status mine' : 'status' },
       game.taking && h('span', { id: 'clock', 'aria-hidden': 'true' }, takeSeconds()),
-      statusLine(game, room!.me, options, selected, nameOf)),
+      forward === 'on' ? 'Fast-forwarding to see who the durak is.' : statusLine(game, room!.me, options, selected, nameOf)),
+    forward === 'can' &&
+      h('button', { id: 'forward', class: 'primary', ...shortcut(LETTERS.forward), onclick: () => room!.forward() }, 'Fast forward', cap(LETTERS.forward)),
     ...ways.map((id) =>
       h('button', { id: `bounce-${id}`, class: 'primary', ...shortcut(BOUNCE), onclick: () => bounceTo(id) }, `Bounce to ${nameOf(id)}`, cap(BOUNCE))),
     options.canTake && ways.length === 0 &&

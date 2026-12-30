@@ -2,7 +2,7 @@
 import type { Card } from '../engine/cards'
 
 /** The letters that press a button, by the id of that button. */
-export const LETTERS = { take: 'T', done: 'D', swap: 'S' } as const
+export const LETTERS = { take: 'T', done: 'D', swap: 'S', forward: 'F' } as const
 /** Bounces the lifted card. There can be a button for each neighbour, so this has no single one. */
 export const BOUNCE = 'B'
 

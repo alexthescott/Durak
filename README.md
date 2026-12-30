@@ -21,9 +21,11 @@ There are five decks: Jester, Sunburst, Daisies, Porcelain, and Black and gold. 
 3. Choose **Copy invite link** and send it, or read out the six-character room code. Your name and the room code go with the link, and chat apps show it as an invite with a picture of the table you picked.
 4. Fill empty seats with computer players if you like, and choose **Deal**.
 
-Computer players get a name at random from a list of a thousand, and come in five levels: Beginner, Easy, Medium, Hard and Expert. Up to Hard, the lower the level, the more often they waste a trump, miss a chance to add a card, or take cards they could have beaten. They play at one of three speeds: Fast, Medium (the default) or Slow, which means thinking for about 1, 3 or 5 seconds before each move. The host picks one level and one speed for all of them.
+Computer players get a name at random from a list of a thousand, and come in five levels: Beginner, Easy, Medium, Hard and Expert. All of them weigh up the whole table before they play a card: they don't begin a defence they can't finish, and they pick up a cheap table early on rather than beat it with good trumps. Up to Hard, the lower the level, the more often they waste a trump, miss a chance to add a card, or take cards they could have beaten. They play at one of three speeds: Fast, Medium (the default) or Slow, which means thinking for about 1, 3 or 5 seconds before each move. The host picks one level and one speed for all of them.
 
-The Expert remembers every card that has been played or picked up, and tries out how the game could go on before each move. It doesn't cheat: it knows only what you would know if you never forgot a card. With two players it loses about half as often as Hard does.
+The Expert remembers every card that has been played or picked up, and tries out how the game could go on before each move. It doesn't cheat: it knows only what you would know if you never forgot a card. One against one, it lost 7 of 300 games against Hard in our tests, where another Hard lost 112. When it has to pick up anyway, it may go fishing first: it beats part of the attack with a high card, which comes back with the table, so that others add more of the same rank.
+
+Once only computers are left in a game, anyone can press **Fast forward** to see within seconds who the durak is.
 
 The host can change the speed from the menu at any time, but the table, the cards and the level only between games.
 
@@ -44,6 +46,7 @@ The game works on phones, upright or on their side. You can also play all of it 
 | **↑** **↓** | Go to the buttons above your hand, and back |
 | **Esc** | Choose another card |
 | **T** **D** **S** **B** | Take, done adding, swap the 2 of trumps, bounce the card you picked |
+| **F** | Fast forward, once only computers are left |
 
 The buttons show their letters once you use the keyboard. **Your settings** in the menu can switch the letters off.
 
@@ -124,7 +127,7 @@ A table is slow to make the first time: its textures are painted and its shaders
 
 | Path | Contents |
 | --- | --- |
-| `src/engine` | Rules, per-player views and the computer players. `moves.ts` is how Hard plays, `bot.ts` makes the lower levels slip up, and `expert.ts` looks ahead, using the quicker copy of the rules in `mind.ts`. Doesn't use the network or graphics. |
+| `src/engine` | Rules, per-player views and the computer players. `mind.ts` is a quicker copy of the rules with the habits that every level plays by. `moves.ts` has Hard play by them, `bot.ts` makes the lower levels slip up, and `expert.ts` looks ahead. Doesn't use the network or graphics. |
 | `src/net` | Encryption, relays, and the host and guest sides of a room. `pack.ts` makes messages small. |
 | `src/ui` | The Three.js table and the interface. `front.ts` is where it all begins, with the front page in `home.ts`, and `main.ts` is the rest. `table.ts` moves the cards, `layout.ts` says where they go, `camera.ts` frames the table, `picture.ts` draws it and `patches.ts` limits that to what changed. `settings.ts` defines the tables and `decks.ts` the cards, and `showroom.ts` keeps the tables ready. `paint.ts` paints them, usually in the worker that `easel.ts` talks to. `sound.ts` decides what is heard and when. Every sound is a recording, which `recordings.ts` plays a little differently each time. `rules.ts` is the script of the lesson, played through the real engine, and `lesson.ts` shows it. |
 | `bench` | Times the renderer, checks its shortcuts don't change the picture, takes the pictures of the front page, of the tables and for links, packs the reflections, and draws the icons. |

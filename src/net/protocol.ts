@@ -38,6 +38,8 @@ export interface RoomView {
    * day, because people's clocks don't agree.
    */
   takeLeft?: number
+  /** Only computers are left in the game, so it can be fast-forwarded, or already is. */
+  forward?: 'can' | 'on'
   /** Name of whoever lost the game just finished. They may have left since. */
   durak?: string
 }
@@ -50,6 +52,8 @@ export type GuestMessage =
   /** Takes their seat back from the computer. */
   | { t: 'back' }
   | { t: 'react'; what: Reaction }
+  /** Has the computers play the rest of the game quickly, once nobody else is left in it. */
+  | { t: 'forward' }
   | { t: 'leave' }
   /** "I am here and can host": the answer to an offer. */
   | { t: 'accept' }
@@ -139,6 +143,8 @@ export interface Room {
   back(): void
   /** Shows everyone else at the table a reaction. Returns whether it was sent: too many in a row are not. */
   react(what: Reaction): boolean
+  /** Plays the rest of the game quickly for everyone, if only computers are left in it. */
+  forward(): void
   leave(): void
   /** Called about once a second. */
   tick(): void
