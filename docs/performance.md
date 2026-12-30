@@ -1,6 +1,6 @@
 # Performance
 
-`npm run bench:fronts -- <folder of an older build>` measures everything a player waits for, in that build and in this one, and grades the result with the rubric below. The rubric was committed before the work it grades, and hasn't changed since. Only the results at the end were added.
+`npm run bench:fronts -- <folder of an older build>` measures everything a player waits for, in that build and in this one, and grades the result with the rubric below. The rubric was committed before the work it grades. It has been changed once, before the second round of work, and only to ask for more: see [Second round](#second-round).
 
 ## Rubric
 
@@ -38,7 +38,16 @@ There are 16 fronts, and each counts the same.
 
 Times are from a computer without a graphics card, so they only mean something next to each other.
 
-## Results
+## Second round
+
+Committed before the work it grades, like the first one. The fronts, the score of each and the conditions stay the same, and so does the build that everything is measured against (`b95ea3d`). What changes:
+
+- **Two screens.** Every front is measured in a desktop browser (1280 × 720, with a mouse) and in a phone-sized one (390 × 844, upright, touch, 3 pixels to a point). They draw differently: a phone has no glow and draws straight to the canvas. Each screen gets a grade of its own, and **both have to be at least 95%**.
+- **No floor for "Table behind the form".** It was the cost of compiling the shaders for that one picture. A picture made beforehand doesn't need any, so that isn't a cost that no program can avoid. Only being faster counts now.
+- **A picture counts as drawn once it is on the screen**, whether it is drawn on the canvas or loaded from a file.
+- **Front page.** If it is a picture made beforehand, it has to look like the one that would have been drawn: the same cards, cap, light and cloth, no further than 4 CSS pixels from where they would have been.
+
+## Results of the first round
 
 From 28 December 2026, against the build before this work (`b95ea3d`). The older build was measured about an hour before the newer one, on the same computer. Runs differ by up to a fifth, and the one before this came to 80.5%.
 

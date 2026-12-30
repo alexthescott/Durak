@@ -2,11 +2,14 @@
  * Measures everything a player waits for, in an older build and in this one, and grades the difference:
  * node bench/fronts.mjs <folder of the older build> [front...]
  *
+ * SCREENS=desktop or SCREENS=phone measures only one of the two. BEFORE=<file> takes the times of the older build from
+ * the results of an earlier run on the same computer, which OUT=<file> says where to put.
+ *
  * docs/performance.md has the rubric, and says what each front is. As in run.mjs, times without a graphics card
- * only mean something next to those of another build. Takes about twenty minutes, most of it for the older build.
+ * only mean something next to those of another build. Takes about forty minutes, most of it for the older build.
  */
 import assert from 'node:assert/strict'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { build, createServer, preview } from 'vite'
 import { chromium } from 'playwright'
@@ -15,6 +18,11 @@ import { startBroker } from '../e2e/broker.mjs'
 const [, , older, ...only] = process.argv
 assert.ok(older, 'Say where the older build is')
 const THEMES = ['classic', 'bar', 'picnic', 'dining', 'mansion']
+/** What the browser is like. A phone draws straight to the canvas, without the glow, and upright, with nothing on the table but cards. */
+const SCREENS = {
+  desktop: { viewport: { width: 1280, height: 720 } },
+  phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
+}
 const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-vsync']
 const system = '/opt/pw-browsers/chromium'
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1]
@@ -62,7 +70,8 @@ function watch() {
 }
 
 /** `floors` says whether to work out as well what drawing can't cost less than. */
-async function measure(root, floors) {
+async function measure(root, screen, floors) {
+  const size = SCREENS[screen]
   const BROKER = port++
   const browser = await chromium.launch({ ...(existsSync(system) && { executablePath: system }), args: ARGS })
   const out = {}
@@ -80,7 +89,7 @@ async function measure(root, floors) {
   const site = await preview({ root, logLevel: 'error', build: { outDir }, preview: { port: 0 } })
   const url = site.resolvedUrls.local[0]
   const visit = async (act, slow = false) => {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+    const context = await browser.newContext(size)
     const page = await context.newPage()
     await page.addInitScript(watch)
     if (slow) {
@@ -132,7 +141,7 @@ async function measure(root, floors) {
     })
   })))))
   let game
-  const played = async () => (game ??= await playGame(browser, url, broker))
+  const played = async () => (game ??= await playGame(browser, url, broker, size))
   await front('page', async () => +(await played()).script.toFixed(2))
   await front('data', async () => Math.round((await played()).bytes))
   await new Promise((r) => site.httpServer.close(r))
@@ -142,7 +151,7 @@ async function measure(root, floors) {
   const server = await createServer({ root, logLevel: 'silent', server: { port: 0, hmr: false } })
   await server.listen()
   const bench = async (theme, act, arg) => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    const page = await browser.newPage(size)
     page.on('pageerror', (e) => console.error(theme, e.message))
     await page.goto(`${server.resolvedUrls.local[0]}bench/index.html`)
     await page.waitForSelector('body[ready]')
@@ -260,8 +269,8 @@ async function measure(root, floors) {
       const pointing = bench.countChanged(() => bench.hover()); bench.scene.hover(null); bench.play(400)
       const playing = bench.countChanged(() => bench.playCard())
       bench.scene.reset(false)
-      return { pointing, playing, dealing: bench.countChanged(() => go(2600, dealt)) }` }))
-    const least = (what) => Math.round(mean(changed.map((c, i) => (c[what] * frame[i]) / (1280 * 720))))
+      return { pointing, playing, dealing: bench.countChanged(() => go(2600, dealt)), all: bench.pixels().length / 4 }` }))
+    const least = (what) => Math.round(mean(changed.map((c, i) => (c[what] * frame[i]) / c.all)))
     const first = await times(3, () => bench('', () => window.bench.firstPicture()))
     out.floors = { table: Math.round(Math.min(...first)), turning: Math.round(mean(frame)), pointing: least('pointing'), playing: least('playing'), dealing: least('dealing') }
     console.log(`  floors           ${JSON.stringify(out.floors)}`)
@@ -276,8 +285,8 @@ async function measure(root, floors) {
  * Part of a game between a host, a guest and two computers. Returns what each change of the game took on average: the script
  * that ran in the page of the host, in milliseconds, and the bytes that were sent to the guest.
  */
-async function playGame(browser, url, broker) {
-  const contexts = await Promise.all([1, 2].map(() => browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })))
+async function playGame(browser, url, broker, size) {
+  const contexts = await Promise.all([1, 2].map(() => browser.newContext({ ...size, reducedMotion: 'reduce' })))
   const [host, guest] = await Promise.all(contexts.map((c) => c.newPage()))
   let bytes = 0
   broker.onMessage((topic, _, length) => (bytes += topic.endsWith('/host') ? 0 : length))
@@ -322,27 +331,35 @@ async function playGame(browser, url, broker) {
   return { script: (after.script - before.script) / changes, bytes: (after.bytes - before.bytes) / changes }
 }
 
-const results = { before: null, after: null }
-for (const [when, root] of [['before', resolve(older)], ['after', resolve('.')]]) {
-  console.log(when)
-  results[when] = await measure(root, when === 'after')
-}
-writeFileSync(process.env.OUT ?? 'node_modules/.fronts/results.json', JSON.stringify(results, null, 2))
-
 const NAMES = {
   form: 'Form', formSlow: 'Form on a slow phone', table: 'Table behind the form', freeze: 'Longest freeze', hosting: 'Hosting',
   painting: 'Painting', picking: "Picking a table that isn't ready", allTables: 'Getting all tables ready',
   turning: 'Looking around', pointing: 'Pointing at a card', playing: 'Playing a card', dealing: 'Dealing', cap: "The fool's cap",
   expert: 'The Expert', page: 'The page', data: 'Data',
 }
-const { before, after } = results
 const value = (r, front) => (front === 'expert' ? r[front]?.each : r[front])
-const scores = Object.keys(NAMES).filter((front) => value(after, front) !== undefined).map((front) => {
-  const [was, is, floor] = [value(before, front), value(after, front), after.floors?.[front]]
-  const score = Math.min(1, Math.max(was / is / 5, floor ? floor / is : 0))
-  console.log(`${NAMES[front].padEnd(34)} ${String(was).padStart(8)} ${String(is).padStart(8)} ${(was / is).toFixed(1).padStart(6)}x ${String(floor ?? '').padStart(7)} ${(score * 100).toFixed(0).padStart(4)}%`)
-  return score
-})
-console.log(`${scores.length} of ${Object.keys(NAMES).length} fronts: ${(mean(scores) * 100).toFixed(1)}%`)
-if (after.expertMoves) console.log(`The Expert ${before.expertMoves === after.expertMoves ? 'makes the same moves' : 'MAKES OTHER MOVES'}`)
+const screens = process.env.SCREENS?.split(',') ?? Object.keys(SCREENS)
+const known = process.env.BEFORE ? JSON.parse(readFileSync(process.env.BEFORE)) : {}
+const results = {}
+const save = () => writeFileSync(process.env.OUT ?? 'node_modules/.fronts/results.json', JSON.stringify(results, null, 2))
+for (const screen of screens) {
+  results[screen] = {}
+  for (const [when, root] of [['before', resolve(older)], ['after', resolve('.')]]) {
+    console.log(`${screen}, ${when}`)
+    results[screen][when] = (when === 'before' && known[screen]?.before) || (await measure(root, screen, when === 'after'))
+    save()
+  }
+}
+for (const screen of screens) {
+  const { before, after } = results[screen]
+  console.log(`\n${screen}`)
+  const scores = Object.keys(NAMES).filter((front) => value(after, front) !== undefined).map((front) => {
+    const [was, is, floor] = [value(before, front), value(after, front), after.floors?.[front]]
+    const score = Math.min(1, Math.max(was / is / 5, floor ? floor / is : 0))
+    console.log(`${NAMES[front].padEnd(34)} ${String(was).padStart(8)} ${String(is).padStart(8)} ${(was / is).toFixed(1).padStart(6)}x ${String(floor ?? '').padStart(7)} ${(score * 100).toFixed(0).padStart(4)}%`)
+    return score
+  })
+  console.log(`${scores.length} of ${Object.keys(NAMES).length} fronts: ${(mean(scores) * 100).toFixed(1)}%`)
+  if (after.expertMoves) console.log(`The Expert ${before.expertMoves === after.expertMoves ? 'makes the same moves' : 'MAKES OTHER MOVES'}`)
+}
 process.exit()
